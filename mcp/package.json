@@ -1,0 +1,17 @@
+{
+  "name": "pentimento-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "bin": {
+    "pentimento-mcp": "dist/mcp/src/server.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "npm run build && node scripts/budget.check.mjs && node scripts/paths.check.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,142 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  createPathGuard,
+  readAllowedDirs,
+} from "../dist/mcp/src/paths.js";
+
+const MAX_INPUT_BYTES = 20 * 1024 * 1024;
+const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "pentimento-paths-"));
+
+try {
+  const root = path.join(tmp, "root");
+  const outside = path.join(tmp, "outside");
+  const sibling = path.join(tmp, "rootbar");
+  await fs.mkdir(root);
+  await fs.mkdir(outside);
+  await fs.mkdir(sibling);
+
+  const insidePng = path.join(root, "inside.png");
+  const outsidePng = path.join(outside, "outside.png");
+  const siblingPng = path.join(sibling, "sibling.png");
+  await fs.writeFile(insidePng, Uint8Array.from([1, 2, 3]));
+  await fs.writeFile(outsidePng, Uint8Array.from([4, 5, 6]));
+  await fs.writeFile(siblingPng, Uint8Array.from([7]));
+
+  // Allowed dirs: cwd first, then the path-delimited env entries.
+  assert.deepEqual(readAllowedDirs(path.join(tmp, "cwd"), {}), [
+    path.resolve(tmp, "cwd"),
+  ]);
+  assert.deepEqual(
+    readAllowedDirs(path.join(tmp, "cwd"), {
+      PENTIMENTO_ALLOWED_DIRS: ["/a", "", "/b"].join(path.delimiter),
+    }),
+    [path.resolve(tmp, "cwd"), "/a", "/b"],
+  );
+
+  const guard = createPathGuard({ allowedDirs: [root] });
+
+  // Input inside the allowed root.
+  const inside = await guard.assertInputFile(insidePng);
+  assert.equal(inside.realPath, await fs.realpath(insidePng));
+  assert.equal(inside.bytes.equals(Buffer.from([1, 2, 3])), true);
+
+  // Outside the allowed root, direct and through "..".
+  await assert.rejects(
+    guard.assertInputFile(outsidePng),
+    /Path is outside the allowed folders/,
+  );
+  const traversal = `${root}${path.sep}..${path.sep}outside${path.sep}outside.png`;
+  await assert.rejects(
+    guard.assertInputFile(traversal),
+    /Path is outside the allowed folders/,
+  );
+
+  // A symlink inside the root that points outside is refused by realpath.
+  const link = path.join(root, "link.png");
+  await fs.symlink(outsidePng, link);
+  await assert.rejects(
+    guard.assertInputFile(link),
+    /Path is outside the allowed folders/,
+  );
+
+  // A sibling with the same prefix (/root vs /rootbar) is not inside /root.
+  await assert.rejects(
+    guard.assertInputFile(siblingPng),
+    /Path is outside the allowed folders/,
+  );
+
+  // Extension, existence and file type.
+  const gif = path.join(root, "note.gif");
+  await fs.writeFile(gif, Uint8Array.from([1]));
+  await assert.rejects(
+    guard.assertInputFile(gif),
+    /Only PNG and JPEG files are supported/,
+  );
+  await assert.rejects(
+    guard.assertInputFile(path.join(root, "missing.png")),
+    /File not found/,
+  );
+  const directory = path.join(root, "directory.png");
+  await fs.mkdir(directory);
+  await assert.rejects(
+    guard.assertInputFile(directory),
+    /Not a regular file/,
+  );
+
+  // Over 20 MB (sparse file).
+  const big = path.join(root, "big.png");
+  await fs.writeFile(big, Uint8Array.from([1]));
+  await fs.truncate(big, MAX_INPUT_BYTES + 1);
+  await assert.rejects(guard.assertInputFile(big), /File is too large/);
+
+  // Output directory inside the root is created and returned.
+  const outDir = path.join(root, "out", "nested");
+  const realOut = await guard.resolveOutputDir(outDir);
+  assert.equal(realOut, await fs.realpath(outDir));
+  assert.equal((await fs.stat(outDir)).isDirectory(), true);
+
+  // Output directory outside the root is refused and not created.
+  const outsideOut = path.join(outside, "new-out");
+  await assert.rejects(
+    guard.resolveOutputDir(outsideOut),
+    /Path is outside the allowed folders/,
+  );
+  await assert.rejects(fs.stat(outsideOut), /ENOENT/);
+
+  // Two writes produce -1 and -2; the first file is never overwritten.
+  const first = await guard.writeOutputFile(
+    outDir,
+    "pic",
+    "layers",
+    Uint8Array.from([1, 2]),
+  );
+  const second = await guard.writeOutputFile(
+    outDir,
+    "pic",
+    "layers",
+    Uint8Array.from([9]),
+  );
+  assert.equal(path.basename(first), "pic-layers-1.png");
+  assert.equal(path.basename(second), "pic-layers-2.png");
+  assert.deepEqual([...(await fs.readFile(first))], [1, 2]);
+  assert.deepEqual([...(await fs.readFile(second))], [9]);
+
+  // Characters outside [A-Za-z0-9._-] become underscores.
+  const sanitized = await guard.writeOutputFile(
+    outDir,
+    "../evil/x",
+    "bad/op",
+    Uint8Array.from([0]),
+  );
+  assert.equal(
+    path.basename(sanitized),
+    ".._evil_x-bad_op-1.png",
+  );
+
+  console.log("paths checks passed");
+} finally {
+  await fs.rm(tmp, { recursive: true, force: true });
+}

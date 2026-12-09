@@ -2,6 +2,7 @@
 
 # dependencies
 /node_modules
+/mcp/node_modules
 /.pnp
 .pnp.*
 .yarn/*
@@ -19,6 +20,7 @@
 
 # production
 /build
+/mcp/dist
 
 # misc
 .DS_Store

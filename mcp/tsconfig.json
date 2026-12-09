@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "outDir": "dist",
+    "rootDir": "..",
+    "esModuleInterop": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "src/**/*.ts",
+    "../lib/nb3.ts",
+    "../lib/kie.ts",
+    "../lib/cost.ts",
+    "../lib/aspect.ts",
+    "../lib/image-input.ts",
+    "../lib/image-size.ts",
+    "../lib/nb3-validate.ts",
+    "../lib/analyze.ts"
+  ]
+}

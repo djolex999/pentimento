@@ -1,0 +1,174 @@
+import {
+  mkdir,
+  open,
+  readFile,
+  realpath,
+  stat,
+  type FileHandle,
+} from "node:fs/promises";
+import path from "node:path";
+
+const MAX_INPUT_BYTES = 20 * 1024 * 1024;
+const ALLOWED_EXTENSIONS = new Set([".png", ".jpg", ".jpeg"]);
+
+export type PathGuard = {
+  assertInputFile(p: string): Promise<{ realPath: string; bytes: Buffer }>;
+  resolveOutputDir(dir: string): Promise<string>;
+  writeOutputFile(
+    dir: string,
+    stem: string,
+    op: string,
+    bytes: Uint8Array,
+  ): Promise<string>;
+};
+
+export function readAllowedDirs(
+  cwd: string,
+  env: Record<string, string | undefined>,
+): string[] {
+  const configured = (env.PENTIMENTO_ALLOWED_DIRS ?? "")
+    .split(path.delimiter)
+    .filter((entry) => entry.length > 0)
+    .map((entry) => path.resolve(cwd, entry));
+  return [path.resolve(cwd), ...configured];
+}
+
+function errorCode(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException).code;
+}
+
+function isInside(realPath: string, root: string): boolean {
+  if (realPath === root) return true;
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+  return realPath.startsWith(prefix);
+}
+
+// Resolve a path that may not exist yet: realpath the nearest existing ancestor
+// and append the remaining segments. This catches symlink escapes before mkdir.
+async function realPathAllowMissing(target: string): Promise<string> {
+  let current = path.resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = await realpath(current);
+      return tail.length === 0 ? real : path.join(real, ...tail.reverse());
+    } catch (error) {
+      const code = errorCode(error);
+      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+      const parent = path.dirname(current);
+      if (parent === current) throw error;
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+async function openNew(filePath: string): Promise<FileHandle | null> {
+  try {
+    return await open(filePath, "wx");
+  } catch (error) {
+    if (errorCode(error) === "EEXIST") return null;
+    throw error;
+  }
+}
+
+function sanitizePart(value: string): string {
+  return value.replace(/[^A-Za-z0-9._-]/g, "_");
+}
+
+export function createPathGuard(options: {
+  allowedDirs: string[];
+}): PathGuard {
+  let rootsPromise: Promise<string[]> | undefined;
+
+  function roots(): Promise<string[]> {
+    rootsPromise ??= Promise.all(
+      options.allowedDirs.map(async (dir) => {
+        try {
+          return await realpath(dir);
+        } catch {
+          return path.resolve(dir);
+        }
+      }),
+    );
+    return rootsPromise;
+  }
+
+  async function assertInside(realPath: string, original: string): Promise<void> {
+    const allowed = await roots();
+    if (!allowed.some((root) => isInside(realPath, root))) {
+      throw new Error(`Path is outside the allowed folders: ${original}`);
+    }
+  }
+
+  async function resolveOutputDir(dir: string): Promise<string> {
+    const candidate = await realPathAllowMissing(path.resolve(dir));
+    await assertInside(candidate, dir);
+    await mkdir(candidate, { recursive: true });
+    const real = await realpath(candidate);
+    await assertInside(real, dir);
+    return real;
+  }
+
+  async function assertInputFile(
+    p: string,
+  ): Promise<{ realPath: string; bytes: Buffer }> {
+    if (!ALLOWED_EXTENSIONS.has(path.extname(p).toLowerCase())) {
+      throw new Error(`Only PNG and JPEG files are supported: ${p}`);
+    }
+
+    let realPath: string;
+    try {
+      realPath = await realpath(p);
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") {
+        throw new Error(`File not found: ${p}`);
+      }
+      throw error;
+    }
+
+    const info = await stat(realPath);
+    if (!info.isFile()) throw new Error(`Not a regular file: ${p}`);
+
+    await assertInside(realPath, p);
+
+    if (info.size > MAX_INPUT_BYTES) {
+      throw new Error(
+        `File is too large (${info.size} bytes, maximum ${MAX_INPUT_BYTES}): ${p}`,
+      );
+    }
+
+    const bytes = await readFile(realPath);
+    if (bytes.length > MAX_INPUT_BYTES) {
+      throw new Error(
+        `File is too large (${bytes.length} bytes, maximum ${MAX_INPUT_BYTES}): ${p}`,
+      );
+    }
+
+    return { realPath, bytes };
+  }
+
+  async function writeOutputFile(
+    dir: string,
+    stem: string,
+    op: string,
+    bytes: Uint8Array,
+  ): Promise<string> {
+    const realDir = await resolveOutputDir(dir);
+    const base = `${sanitizePart(stem)}-${sanitizePart(op)}`;
+
+    for (let n = 1; ; n += 1) {
+      const filePath = path.join(realDir, `${base}-${n}.png`);
+      const handle = await openNew(filePath);
+      if (!handle) continue;
+      try {
+        await handle.writeFile(bytes);
+      } finally {
+        await handle.close();
+      }
+      return filePath;
+    }
+  }
+
+  return { assertInputFile, resolveOutputDir, writeOutputFile };
+}
