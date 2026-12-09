@@ -9,6 +9,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from "react";
+import Image from "next/image";
 import type Konva from "konva";
 import {
   Circle,
@@ -22,7 +23,6 @@ import {
   AlertIcon,
   CloseIcon,
   DownloadIcon,
-  ImageIcon,
   PanelIcon,
   UploadIcon,
 } from "@/components/icons";
@@ -677,18 +677,16 @@ export function Editor() {
     >
       <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-panel px-3">
         <div className="flex items-center gap-2.5">
-          <span
-            aria-hidden="true"
-            className="grid h-6 w-6 place-items-center rounded-md bg-accent text-accent-ink"
-          >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-              <path d="M12 3l9 5-9 5-9-5z" />
-              <path d="M3 12.5l9 5 9-5-2.2-1.2L12 14.8 5.2 11.3z" opacity="0.7" />
-              <path d="M3 16.5l9 5 9-5-2.2-1.2L12 18.8l-6.8-3.5z" opacity="0.4" />
-            </svg>
-          </span>
+          <Image
+            src="/brand/pentimento-logo-64.png"
+            alt=""
+            width={26}
+            height={26}
+            unoptimized
+            className="h-[26px] w-[26px]"
+          />
           <h1 className="text-[13px] font-semibold tracking-tight">
-            NB3 Layer Editor
+            Pentimento
           </h1>
         </div>
 
@@ -791,9 +789,14 @@ export function Editor() {
                     : "border-line-strong bg-panel/60"
                 }`}
               >
-                <span className="grid h-12 w-12 place-items-center rounded-xl bg-raised text-accent">
-                  <ImageIcon className="h-6 w-6" />
-                </span>
+                <Image
+                  src="/brand/pentimento-logo-512.png"
+                  alt="Pentimento"
+                  width={72}
+                  height={72}
+                  unoptimized
+                  className="h-[72px] w-[72px]"
+                />
                 <h2 className="mt-4 text-base font-semibold">
                   Drop an image to start
                 </h2>
@@ -1043,10 +1046,10 @@ export function Editor() {
             Mask · {strokes.length} {strokes.length === 1 ? "stroke" : "strokes"}
           </span>
         ) : null}
-        <span
-          role="status"
-          className="ml-auto flex items-center gap-1.5"
-        >
+        <span className="ml-auto hidden text-faint md:inline">
+          Logo designed by Nano Banana 3
+        </span>
+        <span role="status" className="flex items-center gap-1.5">
           <span
             aria-hidden="true"
             className={`h-1.5 w-1.5 rounded-full ${

@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /*
-  Darkroom palette: graphite neutrals plus one banana-yellow accent.
+  Darkroom palette: graphite neutrals plus one periwinkle accent (#8795ff) plus sepia for registration marks.
   Mask paint on the canvas keeps its own rose tint so it stays visible on
   yellow images.
 */
@@ -16,8 +16,9 @@
   --color-ink: #eceef2;
   --color-dim: #a0a4af;
   --color-faint: #7b808c;
-  --color-accent: #f4c430;
-  --color-accent-ink: #1a1400;
+  --color-accent: #8795ff;
+  --color-accent-ink: #0c1033;
+  --color-sepia: #c8a977;
   --color-danger: #ff7a89;
   --font-sans: var(--font-ui);
 }

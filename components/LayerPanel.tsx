@@ -104,7 +104,7 @@ export function LayerPanel({
                 key={layer.id}
                 className={`group flex items-center gap-1 rounded-lg px-1.5 py-1.5 transition-colors ${
                   isSelected
-                    ? "bg-raised shadow-[inset_2px_0_0_var(--color-accent)]"
+                    ? "bg-raised shadow-[inset_2px_0_0_var(--color-sepia)]"
                     : "hover:bg-raised/60"
                 }`}
               >

@@ -8,7 +8,7 @@ const ui = Hanken_Grotesk({
 });
 
 export const metadata: Metadata = {
-  title: "NB3 Layer Editor",
+  title: "Pentimento",
   description: "Split, isolate, and edit images as registered layers with Nano Banana 3.",
 };
 
