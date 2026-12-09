@@ -32,6 +32,7 @@ import {
 } from "@/components/icons";
 import { checkerboardStyle } from "@/components/checkerboard";
 import { LayerPanel, type LayerItem } from "@/components/LayerPanel";
+import { MapsPanel } from "@/components/MapsPanel";
 import { PresetMenu } from "@/components/PresetMenu";
 import { ProjectsMenu } from "@/components/ProjectsMenu";
 import {
@@ -83,7 +84,16 @@ const CHECKERBOARD_STYLE: CSSProperties = checkerboardStyle(16);
 // Konva cannot read CSS variables; keep in sync with "mask-paint" in DESIGN.md.
 const MASK_COLOR = "rgba(244, 63, 94, 0.6)";
 
-type BusyAction = "upload" | "layers" | "transparent" | "svg" | "mask" | "edit";
+type BusyAction =
+  | "upload"
+  | "layers"
+  | "transparent"
+  | "svg"
+  | "mask"
+  | "edit"
+  | "cutout"
+  | "depth"
+  | "normals";
 
 const PENDING_LABELS: Record<BusyAction, string> = {
   upload: "Loading image…",
@@ -92,6 +102,9 @@ const PENDING_LABELS: Record<BusyAction, string> = {
   svg: "Creating an SVG…",
   mask: "Applying the mask edit…",
   edit: "Editing the layer…",
+  cutout: "Cutting out the objects…",
+  depth: "Building the depth map…",
+  normals: "Building the normals map…",
 };
 
 type Placement = {
@@ -261,6 +274,7 @@ export function Editor() {
   const [svgDownload, setSvgDownload] = useState<Nb3Image | null>(null);
   const [references, setReferences] = useState<ReferenceImage[]>([]);
   const [editNote, setEditNote] = useState<string | null>(null);
+  const [cutoutNote, setCutoutNote] = useState<string | null>(null);
 
   const stageRef = useRef<Konva.Stage | null>(null);
   const drawingRef = useRef(false);
@@ -291,6 +305,7 @@ export function Editor() {
     setSvgDownload(null);
     setReferences([]);
     setEditNote(null);
+    setCutoutNote(null);
     setStrokes([]);
     setMaskMode(false);
     setError(null);
@@ -487,9 +502,15 @@ export function Editor() {
     }
   }
 
-  async function addImagesAsLayers(images: Nb3Image[], baseName: string) {
+  async function addImagesAsLayers(
+    images: Nb3Image[],
+    baseName: string,
+    names?: string[],
+  ) {
     const created: LayerItem[] = [];
     const offset = layers.length;
+    const layerNames = names ?? [];
+    const useNames = layerNames.length === images.length;
 
     for (let index = 0; index < images.length; index += 1) {
       const image = images[index];
@@ -502,7 +523,9 @@ export function Editor() {
       }
       created.push({
         id: createLayerId(),
-        name: `${baseName} ${offset + index + 1}`,
+        name: useNames
+          ? (layerNames[index] ?? `${baseName} ${offset + index + 1}`)
+          : `${baseName} ${offset + index + 1}`,
         mime: image.mime,
         data: image.data,
         width: dimensions.width,
@@ -937,6 +960,150 @@ export function Editor() {
     }
   }
 
+  async function handleCutout() {
+    if (busy) return;
+    if (!selectedLayer) {
+      setError("Select a layer to cut out.");
+      return;
+    }
+    const text = prompt.trim();
+    if (!text) {
+      setError(
+        "Name the objects to extract in the prompt box, separated by commas.",
+      );
+      return;
+    }
+
+    // shortcut: same split as parseCutoutObjects in lib/nb3.ts, which is server-only; keep in sync
+    const objects = text
+      .split(/[\n,]/)
+      .map((object) => object.trim())
+      .filter((object) => object.length > 0);
+    if (objects.length === 0) {
+      setError(
+        "Name the objects to extract in the prompt box, separated by commas.",
+      );
+      return;
+    }
+    if (objects.length > 6) {
+      setError("Cut out supports at most 6 objects at a time.");
+      return;
+    }
+
+    setError(null);
+    setSvgDownload(null);
+    setCutoutNote(null);
+    setPending("cutout");
+
+    try {
+      const { ratio } = nearestAspectRatio(
+        selectedLayer.width,
+        selectedLayer.height,
+      );
+      const images = await requestWithUsage({
+        op: "cutout",
+        prompt: text,
+        image: toApiImage(selectedLayer),
+        aspectRatio: ratio,
+        imageSize,
+        thinking,
+      });
+
+      if (images.length === 0) {
+        setError("The server returned no usable image.");
+        return;
+      }
+
+      const resized: Nb3Image[] = [];
+      let resizeFailures = 0;
+      for (const image of images) {
+        try {
+          resized.push(
+            await resizeImageTo(
+              image,
+              selectedLayer.width,
+              selectedLayer.height,
+            ),
+          );
+        } catch {
+          resized.push(image);
+          resizeFailures += 1;
+        }
+      }
+
+      await addImagesAsLayers(resized, "Cutout", objects);
+
+      const notes: string[] = [];
+      if (images.length !== objects.length) {
+        notes.push(
+          `Asked for ${objects.length} cutouts, got ${images.length}. Check the layers.`,
+        );
+      }
+      if (resizeFailures > 0) {
+        notes.push(
+          `${resizeFailures} result(s) could not be resized and were added at their original size.`,
+        );
+      }
+      setCutoutNote(notes.length > 0 ? notes.join(" ") : null);
+    } catch (cutoutError) {
+      setError(errorMessage(cutoutError));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function handleMap(kind: "depth" | "normals") {
+    if (busy) return;
+    if (!selectedLayer) {
+      setError("Select a layer to build a map from.");
+      return;
+    }
+
+    setError(null);
+    setSvgDownload(null);
+    setPending(kind);
+
+    const name = kind === "depth" ? "Depth map" : "Normals map";
+
+    try {
+      const { ratio } = nearestAspectRatio(
+        selectedLayer.width,
+        selectedLayer.height,
+      );
+      const images = await requestWithUsage({
+        op: kind,
+        prompt: "",
+        image: toApiImage(selectedLayer),
+        aspectRatio: ratio,
+        imageSize,
+        thinking: "high",
+      });
+
+      const first = images[0];
+      if (!first) {
+        setError("The server returned no usable image.");
+        return;
+      }
+
+      let result: Nb3Image = first;
+      try {
+        result = await resizeImageTo(
+          first,
+          selectedLayer.width,
+          selectedLayer.height,
+        );
+      } catch {
+        // Keep the original: a paid result is never discarded.
+      }
+
+      await addImagesAsLayers([result], name, [name]);
+    } catch (mapError) {
+      setError(errorMessage(mapError));
+    } finally {
+      setPending(null);
+    }
+  }
+
   const statusText = pending ? PENDING_LABELS[pending] : "Ready";
   const saveWarning = !storageAvailable
     ? "Browser storage is not available, projects will not be saved."
@@ -1064,6 +1231,10 @@ export function Editor() {
           onEdit={() => {
             setInspectorOpen(false);
             void handleEdit();
+          }}
+          onCutout={() => {
+            setInspectorOpen(false);
+            void handleCutout();
           }}
           onMaskEdit={() => {
             setInspectorOpen(false);
@@ -1282,6 +1453,11 @@ export function Editor() {
               <p className="mt-1 text-meta text-faint">
                 Mask edits only change the painted area.
               </p>
+              {cutoutNote ? (
+                <p role="status" className="mt-2 text-meta leading-snug text-faint">
+                  {cutoutNote}
+                </p>
+              ) : null}
             </div>
 
             <ReferencePanel
@@ -1293,6 +1469,15 @@ export function Editor() {
                 {editNote}
               </p>
             ) : null}
+
+            <MapsPanel
+              disabled={busy || maskMode || !selectedLayer}
+              loading={
+                pending === "depth" || pending === "normals" ? pending : null
+              }
+              onDepth={() => void handleMap("depth")}
+              onNormals={() => void handleMap("normals")}
+            />
 
             <AnalysisPanel
               analysis={analysis}

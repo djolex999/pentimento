@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import {
   BrushIcon,
+  CutoutIcon,
   EditIcon,
   SelectIcon,
   SpinnerIcon,
@@ -71,6 +72,7 @@ type ToolRailProps = {
   onTransparent: () => void;
   onSvg: () => void;
   onEdit: () => void;
+  onCutout: () => void;
   onMaskEdit: () => void;
 };
 
@@ -86,6 +88,7 @@ export function ToolRail({
   onTransparent,
   onSvg,
   onEdit,
+  onCutout,
   onMaskEdit,
 }: ToolRailProps) {
   return (
@@ -166,6 +169,14 @@ export function ToolRail({
           loading={pendingAction === "edit"}
           disabled={busy || maskMode || !hasSelection}
           onClick={onEdit}
+        />
+        <RailButton
+          label="Cut out"
+          hint="Extract the objects named in the prompt as separate transparent layers"
+          Icon={CutoutIcon}
+          loading={pendingAction === "cutout"}
+          disabled={busy || maskMode || !hasSelection}
+          onClick={onCutout}
         />
         <RailButton
           label="Mask edit"
