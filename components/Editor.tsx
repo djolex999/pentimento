@@ -914,7 +914,7 @@ export function Editor() {
           "The result could not be resized to fit the layer, so it was added at its original size.",
         );
       }
-      if (stretch !== null && stretch > 0.02) {
+      if (!resizeFailed && stretch !== null && stretch > 0.02) {
         notes.push(
           `The result was resized to fit the layer and stretched by ${(
             stretch * 100
