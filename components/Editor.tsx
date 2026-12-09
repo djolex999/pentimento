@@ -33,6 +33,8 @@ import { ToolRail } from "@/components/ToolRail";
 import {
   requestNb3,
   type Nb3Image,
+  type Nb3Request,
+  type Nb3Usage,
   type Nb3ImageSize,
   type Nb3Thinking,
 } from "@/lib/nb3-client";
@@ -229,6 +231,7 @@ export function Editor() {
   const [strokes, setStrokes] = useState<MaskStroke[]>([]);
   const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
   const [pending, setPending] = useState<BusyAction | null>(null);
+  const [lastUsage, setLastUsage] = useState<Nb3Usage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [svgDownload, setSvgDownload] = useState<Nb3Image | null>(null);
 
@@ -345,6 +348,12 @@ export function Editor() {
 
   function endStroke() {
     drawingRef.current = false;
+  }
+
+  async function requestWithUsage(body: Nb3Request): Promise<Nb3Image[]> {
+    const response = await requestNb3(body);
+    setLastUsage(response.usage);
+    return response.images;
   }
 
   async function addImagesAsLayers(images: Nb3Image[], baseName: string) {
@@ -530,7 +539,7 @@ export function Editor() {
     setPending("layers");
 
     try {
-      const images = await requestNb3({
+      const images = await requestWithUsage({
         op: "layers",
         prompt: text,
         image: toApiImage(selectedLayer),
@@ -559,7 +568,7 @@ export function Editor() {
     setPending("transparent");
 
     try {
-      const images = await requestNb3({
+      const images = await requestWithUsage({
         op: "transparent",
         prompt: text,
         imageSize,
@@ -586,7 +595,7 @@ export function Editor() {
     setPending("svg");
 
     try {
-      const images = await requestNb3({
+      const images = await requestWithUsage({
         op: "svg",
         prompt: text,
         imageSize,
@@ -645,7 +654,7 @@ export function Editor() {
         return;
       }
 
-      const images = await requestNb3({
+      const images = await requestWithUsage({
         op: "mask",
         prompt: text,
         image: toApiImage(selectedLayer),
@@ -981,6 +990,10 @@ export function Editor() {
               options={THINKING_OPTIONS}
               onChange={setThinking}
             />
+            <p className="-mt-2 text-xs text-faint">
+              Split always uses high thinking. The other tools follow this
+              setting.
+            </p>
             <Segmented
               legend="Split parts"
               name="split-parts"
@@ -1042,6 +1055,13 @@ export function Editor() {
         {maskMode ? (
           <span className="text-danger">
             Mask · {strokes.length} {strokes.length === 1 ? "stroke" : "strokes"}
+          </span>
+        ) : null}
+        {lastUsage ? (
+          <span
+            title={`Input ${lastUsage.input.toLocaleString()} · Output ${lastUsage.output.toLocaleString()} · Thinking ${lastUsage.thoughts.toLocaleString()}`}
+          >
+            Last run {lastUsage.total.toLocaleString()} tokens
           </span>
         ) : null}
         <span className="ml-auto hidden text-faint md:inline">
