@@ -1,9 +1,18 @@
 import { SUPPORTED_ASPECT_RATIOS } from "@/lib/aspect";
 import { isImageInput } from "@/lib/image-input";
 import { runKie } from "@/lib/kie";
-import { MAX_EDIT_REFERENCES, Nb3Error, runNb3, type Nb3Request } from "@/lib/nb3";
+import { MAX_EDIT_REFERENCES, Nb3Error, parseCutoutObjects, runNb3, type Nb3Request } from "@/lib/nb3";
 
-const OPS = ["transparent", "layers", "mask", "svg", "edit"] as const;
+const OPS = [
+  "transparent",
+  "layers",
+  "mask",
+  "svg",
+  "edit",
+  "cutout",
+  "depth",
+  "normals",
+] as const;
 const KIE_OPS: ReadonlySet<Nb3Request["op"]> = new Set(["transparent", "layers", "edit"]);
 
 export async function POST(request: Request) {
@@ -14,7 +23,15 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid JSON" }, { status: 400 });
   }
   const b = body as Partial<Nb3Request> | null;
-  if (!b || !OPS.includes(b.op as (typeof OPS)[number]) || typeof b.prompt !== "string" || !b.prompt.trim()) {
+  if (!b || !OPS.includes(b.op as (typeof OPS)[number])) {
+    return Response.json({ error: "op and prompt are required" }, { status: 400 });
+  }
+  if (b.prompt !== undefined && typeof b.prompt !== "string") {
+    return Response.json({ error: "op and prompt are required" }, { status: 400 });
+  }
+  const prompt = typeof b.prompt === "string" ? b.prompt : "";
+  const promptOptional = b.op === "depth" || b.op === "normals";
+  if (!promptOptional && b.op !== "cutout" && !prompt.trim()) {
     return Response.json({ error: "op and prompt are required" }, { status: 400 });
   }
   if (b.op === "edit") {
@@ -42,6 +59,22 @@ export async function POST(request: Request) {
   }
   if (b.mask !== undefined && !isImageInput(b.mask)) {
     return Response.json({ error: "Invalid mask" }, { status: 400 });
+  }
+  if (
+    (b.op === "cutout" || b.op === "depth" || b.op === "normals") &&
+    b.image === undefined
+  ) {
+    return Response.json({ error: `${b.op} requires image` }, { status: 400 });
+  }
+  if (b.op === "cutout") {
+    try {
+      parseCutoutObjects(prompt);
+    } catch (e) {
+      if (e instanceof Nb3Error) {
+        return Response.json({ error: e.message }, { status: e.status });
+      }
+      throw e;
+    }
   }
 
   const req = b as Nb3Request;

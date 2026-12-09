@@ -93,8 +93,8 @@ Source: ai.google.dev/gemini-api/docs/interactions/image-generation. Goal: every
 | Thinking levels, 1K/2K/4K | Yes | Done. Add 8K, with a cost and time warning: 4K and 8K at high thinking can take several minutes, so the client timeout must be 300 s or more. |
 | Up to 14 reference images (10 objects, 4 characters) | No | Phase D: reference images on Edit with prompt. |
 | Text rendering, localized editing, multi-turn editing | Partly (prompt edits) | Phase D presets (change text, relight, shadows, wrap). Multi-turn: not planned, layers cover it. |
-| Object segmentation (cutout of named objects, fine edges) | No | Phase E: "Cut out" tool, type what to extract, one transparent layer per object. Canvas-aligned so it drops into the layer stack. |
-| Dense perception: instance segmentation, metric depth, 3D surface normals | No | Phase E: "Maps" tool that adds a depth map or a normals map as a layer and an export. Instance segmentation can feed auto-masks. Output must be lossless PNG. |
+| Object segmentation (cutout of named objects, fine edges) | Yes (Cut out, phase E, not yet tried on the live API) | Phase E, done: "Cut out" tool, type what to extract, one transparent layer per object. Canvas-aligned so it drops into the layer stack. |
+| Dense perception: instance segmentation, metric depth, 3D surface normals | Depth and normals yes (Maps, phase E, not yet tried on the live API); instance segmentation no | Phase E, depth and normals done; instance segmentation left out (needs decoding colour regions into masks). Original plan: "Maps" tool that adds a depth map or a normals map as a layer and an export. Instance segmentation can feed auto-masks. Output must be lossless PNG. |
 | Direct upsampling to 2K/4K/8K (1 to 14 images) | No | Phase F: "Upscale" on a layer or on all layers (one image per input, same order), with the cost shown first. |
 | New aspect ratios 1:4, 4:1, 1:8, 8:1 | No | Phase F: banner and strip formats for generate and edit, if a generate op is added. |
 | Google Search and Image Search grounding | No | Later: only useful with a text-to-image op, which Pentimento does not have yet. |

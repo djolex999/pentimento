@@ -1,4 +1,12 @@
-export type Nb3Op = "layers" | "transparent" | "svg" | "mask" | "edit";
+export type Nb3Op =
+  | "layers"
+  | "transparent"
+  | "svg"
+  | "mask"
+  | "edit"
+  | "cutout"
+  | "depth"
+  | "normals";
 
 export type Nb3Image = { mime: string; data: string };
 

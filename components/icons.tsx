@@ -79,6 +79,16 @@ export function EditIcon({ className }: IconProps) {
   );
 }
 
+export function CutoutIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <circle cx="6.5" cy="6.5" r="2.5" />
+      <circle cx="6.5" cy="17.5" r="2.5" />
+      <path d="M8.6 8.2L20 18M8.6 15.8L20 6" />
+    </Svg>
+  );
+}
+
 export function WandIcon({ className }: IconProps) {
   return (
     <Svg className={className}>

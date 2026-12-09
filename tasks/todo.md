@@ -2,12 +2,12 @@
 
 ## Now
 
-- [ ] Decide: docs-only PR for this handoff/todo refresh, or start phase E.
+- [ ] Merge the phase E PR (`feat/cutout-maps`), then one real Google call per new op (cutout, depth, normals) to confirm the shape.
 
 ## Next
 
 - [ ] Same Edit on Google (needs Gemini key inline from the user), on a camera photo, and the relight, shadows and change-text presets on a real photo.
-- [ ] Phase E (object segmentation, depth and normals maps) and phase F (upscale, 8K, wide aspect ratios), see the coverage table in `docs/specs/designer-workflow.md`.
+- [ ] Phase F (upscale, 8K, wide aspect ratios); phase E leftover: instance segmentation and decoding maps into metres or vectors. See the coverage table in `docs/specs/designer-workflow.md`.
 - [ ] Kie's docs list 8K; `lib/kie.ts` caps 8K to 4K. Revisit when 8K is added to the editor.
 - [ ] Spec for extracting a `core` package and a TypeScript MCP server (tools take file paths, progress for slow jobs, `PENTIMENTO_MAX_USD` spend cap).
 - [ ] Browser test of a real 5-layer split project (costs credits), two tabs on one project, Firefox and Safari storage; resize-failure fallback and reference removal in the Edit flow.
@@ -20,6 +20,7 @@
 
 ## Done
 
+- [x] Phase E built and mock-tested on `feat/cutout-maps`: Cut out (one transparent layer per named object), Depth map, Normals map; Google only; stretch notes; selection stays on the source layer for maps.
 - [x] Phase D merged (PR #10) and wrap test run on Kie 2026-12-09 (generated crumpled bag, logo as Image 2, about $0.04): wrap follows the folds, rest unchanged; outline slightly detached.
 - [x] Phase D contents: `edit` op for Google and Kie, `lib/aspect.ts`, resize to layer size, reference images, Edit button, 4 presets, drift and stretch notes.
 - [x] Cleanup: merged local and remote branches deleted, `.playwright-mcp/` ignored (PR #9).
