@@ -7,8 +7,7 @@
 ## Next
 
 - [ ] Same Edit on Google (needs Gemini key inline from the user), on a camera photo, and the relight, shadows and change-text presets on a real photo.
-- [ ] Phase F (upscale, 8K, wide aspect ratios); phase E leftover: instance segmentation and decoding maps into metres or vectors. See the coverage table in `docs/specs/designer-workflow.md`.
-- [ ] Kie's docs list 8K; `lib/kie.ts` caps 8K to 4K. Revisit when 8K is added to the editor.
+- [ ] Phase F (upscale to 2K and 4K, wide aspect ratios; 8K is not wanted); phase E leftover: instance segmentation and decoding maps into metres or vectors. See the coverage table in `docs/specs/designer-workflow.md`.
 - [ ] Spec for extracting a `core` package and a TypeScript MCP server (tools take file paths, progress for slow jobs, `PENTIMENTO_MAX_USD` spend cap).
 - [ ] Browser test of a real 5-layer split project (costs credits), two tabs on one project, Firefox and Safari storage; resize-failure fallback and reference removal in the Edit flow.
 - [ ] Verify Create SVG end to end (active Download SVG state) in the browser; only mocked PNG so far.

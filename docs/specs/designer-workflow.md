@@ -76,7 +76,7 @@ Acceptance: wrap a logo onto the bag test image and the print visibly follows th
 Verify before building:
 
 - Multiple input images on Google: answered by the docs (ai.google.dev/gemini-api/docs/interactions/image-generation, "Use up to 14 reference images"): Nano Banana 3 takes up to 14 reference images, of which up to 10 objects and up to 4 characters keep high fidelity. Still make one real call to confirm the request shape in the Interactions API before writing the worker spec.
-- Kie's `nano-banana-3` accepts an image plus reference images: answered by its docs (`image_input`, up to 14) and by the 2026-12-09 test above. Kie's docs also list 8K as a resolution, while `lib/kie.ts` caps 8K to 4K; revisit when 8K is added to the editor.
+- Kie's `nano-banana-3` accepts an image plus reference images: answered by its docs (`image_input`, up to 14) and by the 2026-12-09 test above. Kie's docs also list 8K as a resolution, while `lib/kie.ts` caps 8K to 4K; that cap stays, since 8K is not wanted.
 - How well does the model keep edited text legible and the unpainted areas unchanged? Try three real images and keep the numbers.
 - Fallback for simple wraps (later, not v1): warp the graphic in the browser using the layer's light and dark pattern as a displacement map. Free and instant, but it fakes the folds and looks less real than the model's result.
 
@@ -90,12 +90,12 @@ Source: ai.google.dev/gemini-api/docs/interactions/image-generation. Goal: every
 | Layer decomposition (3 to 6 layers) | Yes (Split) | Done. |
 | Layered SVG | Yes (Create SVG) | Done, Google only. |
 | Hard mask-based editing | Yes (Mask edit) | Done, Google only. |
-| Thinking levels, 1K/2K/4K | Yes | Done. Add 8K, with a cost and time warning: 4K and 8K at high thinking can take several minutes, so the client timeout must be 300 s or more. |
+| Thinking levels, 1K/2K/4K | Yes | Done. 8K is not wanted (decided 2026-12-09). 4K at high thinking can take several minutes, so the client timeout must be 300 s or more. |
 | Up to 14 reference images (10 objects, 4 characters) | No | Phase D: reference images on Edit with prompt. |
 | Text rendering, localized editing, multi-turn editing | Partly (prompt edits) | Phase D presets (change text, relight, shadows, wrap). Multi-turn: not planned, layers cover it. |
 | Object segmentation (cutout of named objects, fine edges) | Yes (Cut out, phase E, not yet tried on the live API) | Phase E, done: "Cut out" tool, type what to extract, one transparent layer per object. Canvas-aligned so it drops into the layer stack. |
 | Dense perception: instance segmentation, metric depth, 3D surface normals | Depth and normals yes (Maps, phase E, not yet tried on the live API); instance segmentation no | Phase E, depth and normals done; instance segmentation left out (needs decoding colour regions into masks). Original plan: "Maps" tool that adds a depth map or a normals map as a layer and an export. Instance segmentation can feed auto-masks. Output must be lossless PNG. |
-| Direct upsampling to 2K/4K/8K (1 to 14 images) | No | Phase F: "Upscale" on a layer or on all layers (one image per input, same order), with the cost shown first. |
+| Direct upsampling to 2K/4K (1 to 14 images; 8K is not wanted) | No | Phase F: "Upscale" on a layer or on all layers (one image per input, same order), with the cost shown first. |
 | New aspect ratios 1:4, 4:1, 1:8, 8:1 | No | Phase F: banner and strip formats for generate and edit, if a generate op is added. |
 | Google Search and Image Search grounding | No | Later: only useful with a text-to-image op, which Pentimento does not have yet. |
 | Video-to-image | No | Later, optional: poster or thumbnail from a video. Out of the editor's scope today. |
