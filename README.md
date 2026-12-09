@@ -10,6 +10,14 @@ A browser-based image editor that splits one picture into registered layers, pow
 
 > Pentimento is an independent, unofficial project. It is not affiliated with or endorsed by Google. "Nano Banana" and "Gemini" belong to their owners.
 
+## Screenshots
+
+![The editor after a split: five layers in the panel, the image check suggesting a layer plan, and the split check noting that two areas differ from the original](docs/screenshots/split.png)
+
+![The same layers with the original and the background hidden, showing the woman, the cat and the lantern cut out on a transparent background](docs/screenshots/layers.png)
+
+The layers come from a real Nano Banana 3 split of an AI-generated photo, replayed in the editor. The image check was a live call.
+
 ## What it does
 
 - **Split into layers.** Break an image into 3 to 6 full-canvas PNG layers: an inpainted background plus isolated elements on transparent backgrounds, each kept at its original position and scale.
