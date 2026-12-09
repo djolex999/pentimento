@@ -99,10 +99,21 @@ function fileExtension(mime: string): string {
   return subtype.replace(/[^a-z0-9]/g, "") || "png";
 }
 
-async function uploadImage(image: Nb3Image): Promise<string> {
+export function isHttpsUrl(url: string): boolean {
+  try {
+    return new URL(url).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+async function uploadImage(image: Nb3Image, key: string): Promise<string> {
   const response = await kieFetch(UPLOAD_URL, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${key}`,
+    },
     body: JSON.stringify({
       base64Data: `data:${image.mime};base64,${image.data}`,
       uploadPath: "pentimento",
@@ -206,6 +217,9 @@ function readResultUrls(data: Record<string, unknown>): string[] {
 }
 
 async function downloadImage(url: string): Promise<Nb3Image> {
+  if (!isHttpsUrl(url)) {
+    throw new Nb3Error("Kie returned a non-https result URL", 502);
+  }
   const response = await kieFetch(url);
   if (!response.ok) {
     throw new Nb3Error(`Kie result download failed (HTTP ${response.status})`, 502);
@@ -223,7 +237,7 @@ export async function runKie(req: Nb3Request): Promise<Nb3Result> {
 
   const key = apiKey();
   const imageUrls: string[] = [];
-  if (req.image) imageUrls.push(await uploadImage(req.image));
+  if (req.image) imageUrls.push(await uploadImage(req.image, key));
 
   const taskId = await createTask(buildKieInput(req, imageUrls), key);
   const record = await pollTask(taskId, key);

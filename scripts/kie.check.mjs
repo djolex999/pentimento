@@ -28,7 +28,7 @@ registerHooks({
   },
 });
 
-const { buildKieInput } = await import("../lib/kie.ts");
+const { buildKieInput, isHttpsUrl } = await import("../lib/kie.ts");
 
 const image = { mime: "image/png", data: "abc" };
 
@@ -91,5 +91,9 @@ assert.equal(
     .resolution,
   "4K",
 );
+
+assert.equal(isHttpsUrl("https://example.test/result.png"), true);
+assert.equal(isHttpsUrl("http://example.test/result.png"), false);
+assert.equal(isHttpsUrl("not a url"), false);
 
 console.log("kie checks passed");
