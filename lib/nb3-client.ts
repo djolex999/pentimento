@@ -6,7 +6,8 @@ export type Nb3Op =
   | "edit"
   | "cutout"
   | "depth"
-  | "normals";
+  | "normals"
+  | "upscale";
 
 export type Nb3Image = { mime: string; data: string };
 
@@ -33,6 +34,7 @@ export type Nb3Request = {
   image?: Nb3Image;
   mask?: Nb3Image;
   references?: Nb3Image[];
+  images?: Nb3Image[];
   layerCount?: number;
   aspectRatio?: string;
   imageSize?: Nb3ImageSize;

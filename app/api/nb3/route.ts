@@ -1,7 +1,7 @@
 import { SUPPORTED_ASPECT_RATIOS } from "@/lib/aspect";
 import { isImageInput } from "@/lib/image-input";
 import { runKie } from "@/lib/kie";
-import { MAX_EDIT_REFERENCES, Nb3Error, parseCutoutObjects, runNb3, type Nb3Request } from "@/lib/nb3";
+import { MAX_EDIT_REFERENCES, MAX_UPSCALE_IMAGES, Nb3Error, parseCutoutObjects, runNb3, type Nb3Request } from "@/lib/nb3";
 
 const OPS = [
   "transparent",
@@ -12,6 +12,7 @@ const OPS = [
   "cutout",
   "depth",
   "normals",
+  "upscale",
 ] as const;
 const KIE_OPS: ReadonlySet<Nb3Request["op"]> = new Set(["transparent", "layers", "edit"]);
 
@@ -30,7 +31,7 @@ export async function POST(request: Request) {
     return Response.json({ error: "op and prompt are required" }, { status: 400 });
   }
   const prompt = typeof b.prompt === "string" ? b.prompt : "";
-  const promptOptional = b.op === "depth" || b.op === "normals";
+  const promptOptional = b.op === "depth" || b.op === "normals" || b.op === "upscale";
   if (!promptOptional && b.op !== "cutout" && !prompt.trim()) {
     return Response.json({ error: "op and prompt are required" }, { status: 400 });
   }
@@ -65,6 +66,20 @@ export async function POST(request: Request) {
     b.image === undefined
   ) {
     return Response.json({ error: `${b.op} requires image` }, { status: 400 });
+  }
+  if (b.op === "upscale") {
+    const images = b.images;
+    if (
+      !Array.isArray(images) ||
+      images.length === 0 ||
+      images.length > MAX_UPSCALE_IMAGES ||
+      !images.every(isImageInput)
+    ) {
+      return Response.json({ error: "Invalid images" }, { status: 400 });
+    }
+    if (b.imageSize !== undefined && b.imageSize !== "2K" && b.imageSize !== "4K") {
+      return Response.json({ error: "upscale supports 2K or 4K" }, { status: 400 });
+    }
   }
   if (b.op === "cutout") {
     try {

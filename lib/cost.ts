@@ -15,6 +15,24 @@ export function estimateCostUsd(usage: {
   );
 }
 
+// shortcut: upper bound; Google bills the output tier actually decoded, e.g. a
+// 512x512 input at 4K yields 2048x2048 and bills as 2K; verify against Google's pricing.
+const UPSCALE_OUTPUT_TOKENS = { "2K": 1680, "4K": 3780 };
+
+export function estimateUpscaleCostUsd(
+  count: number,
+  size: "2K" | "4K",
+): number {
+  if (!Number.isInteger(count) || count < 1) {
+    throw new RangeError("count must be a positive integer");
+  }
+  return (
+    count *
+    (1120 * USD_PER_TOKEN.input +
+      UPSCALE_OUTPUT_TOKENS[size] * USD_PER_TOKEN.imageOutput)
+  );
+}
+
 export function formatUsd(value: number): string {
   return value < 0.1 ? `$${value.toFixed(3)}` : `$${value.toFixed(2)}`;
 }
