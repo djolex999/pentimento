@@ -2,12 +2,14 @@
 
 ## Where we left off
 
-Pentimento is public (github.com/djolex999/pentimento, MIT). `main` (fbb3aa8) has everything through PR #10: UI, image check and split check, cost display, Kie.ai backend, Export (A), Presets (B), Saved projects (C), Edit with prompt (D: `edit` op on Google and Kie, `lib/aspect.ts`, resize to layer size, up to 6 reference images, Edit button, 4 presets, README and spec updated). Working tree is clean except this file and `tasks/todo.md` (uncommitted, on main).
+Pentimento is public (github.com/djolex999/pentimento, MIT). Phase E (Cut out, Depth map, Normals map) is built on branch `feat/cutout-maps` (PR open, see below). `main` (12fcf61) has everything through PR #10: UI, image check and split check, cost display, Kie.ai backend, Export (A), Presets (B), Saved projects (C), Edit with prompt (D: `edit` op on Google and Kie, `lib/aspect.ts`, resize to layer size, up to 6 reference images, Edit button, 4 presets, README and spec updated). Working tree is clean except this file and `tasks/todo.md` (uncommitted, on main).
 
 Real-photo wrap test done 2026-12-09 on Kie (script `/private/tmp/claude-501/s/469399220743/scratchpad/kie-wrap-test.cjs`, uses env KIE_API_KEY; outputs `wrap-base.png`, `wrap-out.png` in the same folder): generated a crumpled white plastic bag (4:5, 1K, 14 s, 4 credits), then wrapped the Pentimento logo onto it as Image 2 (39 s, 4 credits, about $0.04 total). The logo follows the folds and creases, the rest of the bag is unchanged, the size came back unchanged. Flaws: the gold offset outline came out slightly detached and the purple looks lighter (not compared against the logo file). Caveats: AI-generated base, one run, Kie only, run by script not through the UI.
 
 ## In flight
 
+- Phase E: server ops `cutout`/`depth`/`normals` (lib/nb3.ts, Google only, `scripts/nb3.check.mjs`) and UI (Cut out rail button, `components/MapsPanel.tsx`). Mock-tested in the browser; NEVER run against Google (key not on disk): the cut-out prompt wording follows the docs' multi-object example, depth and normals prompts are the docs' exact text. Maps are colour pictures, not decoded. Instance segmentation not built.
+- Checks that use type stripping (`scripts/kie.check.mjs`, `nb3.check.mjs`) fail on the default Node 26; run them with Node 22: `~/.nvm/versions/node/v22.23.4/bin/node --experimental-strip-types --no-warnings scripts/<name>.check.mjs`.
 - Nothing running; no open PRs; only `main` exists locally and on origin.
 - Port 3000: Pentimento `next-server` (IPv6) plus an unrelated growthq Vite server (127.0.0.1). Use `http://localhost:3000`.
 
@@ -18,7 +20,7 @@ Real-photo wrap test done 2026-12-09 on Kie (script `/private/tmp/claude-501/s/4
 
 ## Next session: start here
 
-1. Ask the user: commit this handoff/todo refresh as a small docs-only PR, or start phase E (object segmentation, depth/normals) from `docs/specs/designer-workflow.md`.
+1. After the phase E PR is merged: one real Google call per new op to confirm the request shape (user supplies the key inline), then phase F (upscale, 8K, wide ratios) from `docs/specs/designer-workflow.md`.
 2. Untested: the same edit on Google, a camera photo, the relight/shadows/change-text presets, resize-failure fallback, reference removal, two tabs.
 3. Also open: `core` package plus TypeScript MCP server spec; phase F (upscale, 8K, wide ratios); LinkedIn post (final text only in an earlier conversation).
 
