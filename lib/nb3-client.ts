@@ -30,7 +30,7 @@ export type Nb3Thinking = "minimal" | "medium" | "high";
 
 export type Nb3Request = {
   op: Nb3Op;
-  prompt: string;
+  prompt?: string; // not used by depth, normals and upscale
   image?: Nb3Image;
   mask?: Nb3Image;
   references?: Nb3Image[];

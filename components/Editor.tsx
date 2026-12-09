@@ -115,12 +115,6 @@ const PENDING_LABELS: Record<BusyAction, string> = {
   upscale: "Upscaling… 4K can take a few minutes.",
 };
 
-type UpscaleRequest = {
-  op: "upscale";
-  images: Nb3Image[];
-  imageSize: UpscaleSize;
-};
-
 type Placement = {
   x: number;
   y: number;
@@ -513,12 +507,8 @@ export function Editor() {
     drawingRef.current = false;
   }
 
-  async function requestWithUsage(
-    body: Nb3Request | UpscaleRequest,
-  ): Promise<Nb3Image[]> {
-    // The shared client type still requires prompt for every op. Upscale sends
-    // none, so this assertion is type-only and the JSON body keeps no prompt key.
-    const response = await requestNb3(body as Nb3Request);
+  async function requestWithUsage(body: Nb3Request): Promise<Nb3Image[]> {
+    const response = await requestNb3(body);
     setLastUsage(response.usage);
     const cost =
       response.costUsd ??
