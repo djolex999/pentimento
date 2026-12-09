@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import {
+  BUILT_IN_PRESETS,
+  parseUserPresets,
+  serializeUserPresets,
+} from "../lib/presets.ts";
+
+assert.equal(BUILT_IN_PRESETS.length, 6);
+assert.equal(
+  new Set(BUILT_IN_PRESETS.map((preset) => preset.id)).size,
+  BUILT_IN_PRESETS.length,
+);
+for (const preset of BUILT_IN_PRESETS) {
+  assert.ok(preset.prompt.length >= 1 && preset.prompt.length <= 4000);
+  if (preset.layerCount !== undefined) {
+    assert.ok([3, 4, 5, 6].includes(preset.layerCount));
+  }
+}
+
+for (const raw of [null, "{bad", "{}", "[1,2]"]) {
+  assert.deepEqual(parseUserPresets(raw), []);
+}
+
+const valid = [
+  {
+    id: "user-layers",
+    label: "My layers",
+    op: "layers",
+    prompt: "Split this into parts.",
+    layerCount: 4,
+    imageSize: "2K",
+  },
+  {
+    id: "user-transparent",
+    label: "Clean cutout",
+    op: "transparent",
+    prompt: "Cut this out.",
+  },
+];
+assert.deepEqual(parseUserPresets(serializeUserPresets(valid)), valid);
+
+const longLabel = [
+  {
+    id: "user-long-label",
+    label: "x".repeat(80),
+    op: "svg",
+    prompt: "Recreate this logo.",
+  },
+];
+assert.deepEqual(parseUserPresets(JSON.stringify(longLabel)), []);
+
+const many = Array.from({ length: 60 }, (_, index) => ({
+  id: `user-${index}`,
+  label: `Preset ${index}`,
+  op: "mask",
+  prompt: "Remove the object.",
+}));
+assert.equal(parseUserPresets(JSON.stringify(many)).length, 50);
+
+console.log("presets checks passed");

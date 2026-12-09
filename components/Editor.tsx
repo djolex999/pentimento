@@ -30,6 +30,7 @@ import {
 } from "@/components/icons";
 import { checkerboardStyle } from "@/components/checkerboard";
 import { LayerPanel, type LayerItem } from "@/components/LayerPanel";
+import { PresetMenu } from "@/components/PresetMenu";
 import { Segmented } from "@/components/Segmented";
 import type { Analysis } from "@/lib/analyze";
 import { estimateCostUsd, formatUsd } from "@/lib/cost";
@@ -1008,12 +1009,26 @@ export function Editor() {
 
           <div className="scroll-thin max-h-[60%] shrink-0 space-y-4 overflow-y-auto border-t border-line p-3">
             <div>
-              <label
-                htmlFor="nb3-prompt"
-                className={`mb-1.5 block ${sectionTitle}`}
-              >
-                Prompt
-              </label>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label htmlFor="nb3-prompt" className={sectionTitle}>
+                  Prompt
+                </label>
+                <PresetMenu
+                  prompt={prompt}
+                  layerCount={layerCount}
+                  imageSize={imageSize}
+                  onApply={(preset) => {
+                    setPrompt(preset.prompt);
+                    if (preset.layerCount !== undefined) {
+                      setLayerCount(preset.layerCount);
+                    }
+                    if (preset.imageSize !== undefined) {
+                      setImageSize(preset.imageSize);
+                    }
+                  }}
+                  onError={setError}
+                />
+              </div>
               <textarea
                 id="nb3-prompt"
                 value={prompt}
