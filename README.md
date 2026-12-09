@@ -87,16 +87,18 @@ The browser never talks to Google or Kie directly. It calls two API routes on yo
 flowchart LR
   subgraph Browser["Browser"]
     UI["Konva canvas, layer panel,<br/>presets, export"]
+    DB[("Saved projects<br/>IndexedDB")]
     CHK["Split check and<br/>cost estimate"]
   end
   subgraph Server["Next.js API routes - keys stay here"]
     NB3["/api/nb3<br/>lib/nb3.ts or lib/kie.ts"]
     ANA["/api/analyze<br/>lib/analyze.ts"]
   end
-  UI -- "op, prompt, image, mask" --> NB3
+  UI <--> DB
+  UI -- "op, prompt, image,<br/>mask, references" --> NB3
   UI -- "image, prompt" --> ANA
   NB3 -- "default" --> G["Gemini Interactions API<br/>gemini-nano-banana-3"]
-  NB3 -. "NB3_PROVIDER=kie<br/>transparent and split only" .-> K["Kie.ai<br/>nano-banana-3"]
+  NB3 -. "NB3_PROVIDER=kie<br/>transparent, split and edit only" .-> K["Kie.ai<br/>nano-banana-3"]
   ANA --> GT["Gemini text model"]
   NB3 -- "images, usage, costUsd" --> UI
   ANA -- "summary, risks, layer plan" --> UI
