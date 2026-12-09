@@ -400,7 +400,10 @@ export function useProjects({
         setActionError(null);
         await flushPendingSaveNow();
         try {
-          await duplicateProject(id, crypto.randomUUID());
+          const copy = await duplicateProject(id, crypto.randomUUID());
+          // A copy can push the total past the limit, so prune like a save does.
+          const pruned = await pruneProjects(copy.id);
+          if (pruned > 0) setNotice(pruneNotice(pruned));
           const list = await listProjects();
           setProjects(list);
           setStorageAvailable(isStorageAvailable());

@@ -30,6 +30,7 @@ The layers come from a real Nano Banana 3 split of an AI-generated photo, replay
 - **Cost display.** The status bar shows the tokens and estimated cost of the last run, and a total for the session.
 - **Presets.** A Presets menu above the prompt box fills in a ready-made prompt (product cut-out, text separation, subject and background, foreground occluder, remove an object, logo to SVG) and sets split parts and image size. It never runs anything; each preset is tagged with the tool it is meant for. You can save your own prompts as presets; they stay in your browser's local storage (up to 50).
 - **Export.** Download all layers as a zip (one numbered PNG per layer, plus a `manifest.json` with size, names and visibility), or the visible layers flattened into one transparent PNG.
+- **Saved projects.** Your work saves itself about a second after each change, in your browser (IndexedDB), and the last project reopens when you come back. The Projects menu lets you start a new project, open, rename, duplicate or delete one. It keeps the 20 most recent projects and tells you when it removes an old one. Nothing is uploaded; if the browser runs out of storage, a warning stays in the status bar and asks before you discard unsaved work.
 
 Image size can be set to 1K, 2K or 4K, and the model's thinking level to minimal, medium or high. Split always runs with high thinking.
 
@@ -100,6 +101,7 @@ Browser  --POST /api/analyze { image, prompt? }-->  lib/analyze.ts  -->  Gemini 
 | `lib/cost.ts` | Estimated cost from token usage |
 | `lib/presets.ts`, `components/PresetMenu.tsx` | Built-in and saved prompt presets |
 | `lib/zip.ts`, `lib/flatten.ts`, `components/ExportMenu.tsx` | Export: store-only zip writer, flattening, and the menu |
+| `lib/project-model.ts`, `lib/projects-db.ts`, `lib/thumbnail.ts`, `lib/use-projects.ts`, `components/ProjectsMenu.tsx` | Saved projects: record parsing and limits, IndexedDB storage, thumbnails, the autosave hook, and the menu |
 | `lib/mask.ts` | Turns brush strokes into a strict black and white PNG at the layer's original size |
 | `components/` | Editor shell, tool rail, layer panel and canvas overlays |
 
@@ -114,6 +116,7 @@ The four operations map to Gemini features like this: `transparent` uses `respon
 - **Layered SVG is only partly vector.** Some elements come back as embedded raster images, and text may reference a web font.
 - **Mask edits have input limits.** Google requires the base image to be at least 512x512, within its 2K budget and no wider than 8:1.
 - **Layers are regenerated, not cropped.** The model redraws each element, so fine detail can differ slightly from the original.
+- **Projects live in one browser.** They are not synced or backed up, clearing site data deletes them, and two tabs open on the same project can overwrite each other's saves. Use Export for anything you cannot lose.
 - **Few automated tests.** There are small assert-based checks for the diff, cost and Kie request code (`node --experimental-strip-types scripts/<name>.check.mjs`). The rest was verified by hand against the live APIs and in the browser.
 
 ## Development

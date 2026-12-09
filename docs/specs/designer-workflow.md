@@ -1,4 +1,4 @@
-# Spec: designer workflow (export, presets, saved projects)
+# Spec: designer workflow (export, presets, saved projects, surface edits)
 
 Status: proposal. Nothing here is built yet.
 
@@ -58,6 +58,47 @@ Interaction with the image check: "Use suggested plan" still overwrites the prom
 
 Acceptance: build a 5-layer project, reload the tab, and everything returns identically (order, visibility, prompt, settings); delete removes the images from storage; with storage blocked, the warning appears and the editor still works.
 
+## Phase D: Surface edits (after C)
+
+Goal: edit one layer the way Nano Banana 3's showcase demos do: change text in an image, relight it, add realistic shadows or reflections, and wrap a graphic onto a surface so it follows the folds and creases (a logo on a crumpled bag). This is a model edit, not a Konva overlay: a flat overlay would sit on top like a sticker and could not bend with the surface.
+
+1. **Tool:** "Edit with prompt" on the selected layer. Inputs: a prompt, an optional painted region (reuse the mask tool), and an optional reference image (for example the logo to wrap). The server op is a new `edit` op in `lib/nb3.ts` and `app/api/nb3/route.ts`, one image out, same usage and cost reporting as the other ops.
+2. **Result as a new layer** placed above the original and selected, named after the preset. The original stays, so the user can compare and delete. Phase C autosave stores it like any layer.
+3. **Presets** (built-in, same menu as phase B, tagged with the tool): "Change the text to…" (asks for the new text), "Relight from the left / right / above", "Add realistic shadows", "Add reflections", "Wrap this graphic onto the surface" (requires the reference image). Presets only fill the prompt and the fields, as in phase B.
+4. **Drift check:** the model redraws the whole image, so areas outside the edit can change slightly (the same problem as the dog's paws). Reuse the split check (`lib/grid-diff.ts`, `lib/split-check.ts`) to compare the result with the original outside the painted region and warn when it changed. When no region was painted, compare the whole image and say the edit is expected to change it.
+5. **Provider:** Google by default. Kie.ai only if its API accepts the needed inputs, which is unverified (see open questions); otherwise `edit` stays Google-only like mask edit and SVG, and the UI says so.
+
+Acceptance: wrap a logo onto the bag test image and the print visibly follows the folds; change one word of text and the result keeps the other words legible; a relight keeps the subject's shape; every edit adds a layer and leaves the original untouched; the status bar shows the usage and cost of the run.
+
+Verify before building:
+
+- Multiple input images on Google: answered by the docs (ai.google.dev/gemini-api/docs/interactions/image-generation, "Use up to 14 reference images"): Nano Banana 3 takes up to 14 reference images, of which up to 10 objects and up to 4 characters keep high fidelity. Still make one real call to confirm the request shape in the Interactions API before writing the worker spec.
+- Does Kie's `nano-banana-3` model accept an image plus a reference image? Check its docs; if not, Google-only.
+- How well does the model keep edited text legible and the unpainted areas unchanged? Try three real images and keep the numbers.
+- Fallback for simple wraps (later, not v1): warp the graphic in the browser using the layer's light and dark pattern as a displacement map. Free and instant, but it fakes the folds and looks less real than the model's result.
+
+## Nano Banana 3 coverage (from Google's docs, checked 2026-12-09)
+
+Source: ai.google.dev/gemini-api/docs/interactions/image-generation. Goal: every documented capability reachable from the editor, in the order users will want them.
+
+| Capability (Nano Banana 3) | In Pentimento today | Plan |
+| --- | --- | --- |
+| Native alpha transparency | Yes (Transparent) | Done. Also edits an existing transparent PNG and keeps its alpha: use it for edits on cutouts in phase D. |
+| Layer decomposition (3 to 6 layers) | Yes (Split) | Done. |
+| Layered SVG | Yes (Create SVG) | Done, Google only. |
+| Hard mask-based editing | Yes (Mask edit) | Done, Google only. |
+| Thinking levels, 1K/2K/4K | Yes | Done. Add 8K, with a cost and time warning: 4K and 8K at high thinking can take several minutes, so the client timeout must be 300 s or more. |
+| Up to 14 reference images (10 objects, 4 characters) | No | Phase D: reference images on Edit with prompt. |
+| Text rendering, localized editing, multi-turn editing | Partly (prompt edits) | Phase D presets (change text, relight, shadows, wrap). Multi-turn: not planned, layers cover it. |
+| Object segmentation (cutout of named objects, fine edges) | No | Phase E: "Cut out" tool, type what to extract, one transparent layer per object. Canvas-aligned so it drops into the layer stack. |
+| Dense perception: instance segmentation, metric depth, 3D surface normals | No | Phase E: "Maps" tool that adds a depth map or a normals map as a layer and an export. Instance segmentation can feed auto-masks. Output must be lossless PNG. |
+| Direct upsampling to 2K/4K/8K (1 to 14 images) | No | Phase F: "Upscale" on a layer or on all layers (one image per input, same order), with the cost shown first. |
+| New aspect ratios 1:4, 4:1, 1:8, 8:1 | No | Phase F: banner and strip formats for generate and edit, if a generate op is added. |
+| Google Search and Image Search grounding | No | Later: only useful with a text-to-image op, which Pentimento does not have yet. |
+| Video-to-image | No | Later, optional: poster or thumbnail from a video. Out of the editor's scope today. |
+
+Constraints that apply to all of it: transparent output needs PNG (JPEG returns 400); do not send `max_output_tokens`, `temperature` or `top_p` (use `thinking_level`); the model does not always return the exact number of images asked for; best languages for text are EN, DE, FR, ES, JA, KO and others in the docs' list (check the list before promising Serbian text); all images carry a SynthID watermark. Kie.ai supports only the transparent and split ops, so every new op here is Google-only until Kie documents it.
+
 ## Files
 
 New: `lib/zip.ts`, `lib/flatten.ts`, `lib/presets.ts`, `lib/projects-db.ts`, `components/ExportMenu.tsx`, `components/PresetMenu.tsx`, `components/ProjectsMenu.tsx`, and one small self-check per pure module (`scripts/zip.check.mjs`, `scripts/presets.check.mjs`).
@@ -65,11 +106,11 @@ Changed: `components/Editor.tsx` (wire the three menus, autosave effect), `READM
 
 ## Delivery
 
-One PR per phase in the order A, B, C. All three are mechanical enough for the dsworker flow; review the zip writer and the IndexedDB code line by line, since they hold the data-loss risk. Each phase must pass `tsc`, `eslint`, its self-check and `npm run build`.
+One PR per phase in the order A to F. A to C are mechanical enough for the dsworker flow; review the zip writer and the IndexedDB code line by line, since they hold the data-loss risk. Each phase must pass `tsc`, `eslint`, its self-check and `npm run build`.
 
 ## Risks and open questions
 
 - **Zip correctness** is the main bug risk (CRC-32 and offsets). The self-check should build a zip and verify it with an independent parser or `unzip -t` in the check script.
 - **Memory:** a 4K split is about 6 layers of 5 MB or more each; autosave must not hold duplicate copies in state.
 - **Open:** should the zip keep original layer names or sanitize them (slashes, duplicates)? Default: sanitize and add the index prefix.
-- **Open:** is PSD worth a dependency (`ag-psd`) as phase D? Ask designers first; Figma users may prefer SVG or PNG plus manifest.
+- **Open:** is PSD worth a dependency (`ag-psd`) as a later phase G? Ask designers first; Figma users may prefer SVG or PNG plus manifest.
