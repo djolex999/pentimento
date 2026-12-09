@@ -1,6 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import type { LayerItem } from "@/components/LayerPanel";
 import { ChevronDownIcon, DownloadIcon } from "@/components/icons";
 import { flattenLayers } from "@/lib/flatten";
@@ -60,7 +65,8 @@ function downloadBlob(blob: Blob, fileName: string): void {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  // Firefox and Safari can cancel the download if the URL is revoked immediately.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 async function buildZip(layers: LayerItem[]): Promise<Blob> {
@@ -141,6 +147,41 @@ export function ExportMenu({ layers, onError }: ExportMenuProps) {
     };
   }, [open]);
 
+  function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const menu = menuRef.current;
+    if (!menu) return;
+
+    const items = Array.from(
+      menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    );
+    if (items.length === 0) return;
+
+    const currentIndex = items.findIndex((item) => item === document.activeElement);
+    let nextIndex: number;
+    switch (event.key) {
+      case "ArrowDown":
+        nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length;
+        break;
+      case "ArrowUp":
+        nextIndex =
+          currentIndex < 0
+            ? items.length - 1
+            : (currentIndex - 1 + items.length) % items.length;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = items.length - 1;
+        break;
+      default:
+        return;
+    }
+
+    event.preventDefault();
+    items[nextIndex]?.focus();
+  }
+
   async function runExport(kind: "zip" | "png") {
     setOpen(false);
     try {
@@ -167,6 +208,11 @@ export function ExportMenu({ layers, onError }: ExportMenuProps) {
         aria-controls="export-menu"
         title={layers.length === 0 ? "Add a layer to export" : undefined}
         onClick={() => setOpen((current) => !current)}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowDown" || open) return;
+          event.preventDefault();
+          setOpen(true);
+        }}
         className={buttonClass}
       >
         <DownloadIcon className="h-4 w-4" />
@@ -180,6 +226,7 @@ export function ExportMenu({ layers, onError }: ExportMenuProps) {
           ref={menuRef}
           role="menu"
           aria-label="Export"
+          onKeyDown={handleMenuKeyDown}
           className="absolute right-0 top-full z-50 mt-2 w-48 rounded-lg border border-line-strong bg-panel p-1 shadow-2xl"
         >
           <button
