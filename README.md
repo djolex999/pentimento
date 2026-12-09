@@ -20,6 +20,7 @@ A browser-based image editor that splits one picture into registered layers, pow
 - **Image check.** One cheap Gemini text call looks at the selected layer and lists what could go wrong in a split (a foreground object hiding part of a subject, glass, fine hair or fur). It suggests a layer plan and layer count, and rewrites your prompt in that style if you typed one. You apply either with one click.
 - **Split check.** After every split, the layers are stacked and compared with the original. If they differ a lot, the panel says "worth a look" and how many areas differ. It is a hint, not proof of damage.
 - **Cost display.** The status bar shows the tokens and estimated cost of the last run, and a total for the session.
+- **Export.** Download all layers as a zip (one numbered PNG per layer, plus a `manifest.json` with size, names and visibility), or the visible layers flattened into one transparent PNG.
 
 Image size can be set to 1K, 2K or 4K, and the model's thinking level to minimal, medium or high. Split always runs with high thinking.
 
@@ -79,6 +80,7 @@ Browser  --POST /api/analyze { image, prompt? }-->  lib/analyze.ts  -->  Gemini 
 | `app/api/analyze/route.ts`, `lib/analyze.ts` | Image check: structured analysis and prompt rewrite |
 | `lib/grid-diff.ts`, `lib/split-check.ts` | Compare split layers with the original on an 8x8 grid |
 | `lib/cost.ts` | Estimated cost from token usage |
+| `lib/zip.ts`, `lib/flatten.ts`, `components/ExportMenu.tsx` | Export: store-only zip writer, flattening, and the menu |
 | `lib/mask.ts` | Turns brush strokes into a strict black and white PNG at the layer's original size |
 | `components/` | Editor shell, tool rail, layer panel and canvas overlays |
 
@@ -104,6 +106,7 @@ npm run build
 node --experimental-strip-types scripts/grid-diff.check.mjs
 node --experimental-strip-types scripts/cost.check.mjs
 node --experimental-strip-types scripts/kie.check.mjs
+node --experimental-strip-types scripts/zip.check.mjs   # needs the unzip command
 ```
 
 Built with Next.js (App Router), React, TypeScript, Tailwind CSS and react-konva.
