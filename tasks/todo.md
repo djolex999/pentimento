@@ -2,7 +2,7 @@
 
 ## Now
 
-- [ ] MCP server, step 2b: tools, server, checks (spec `docs/specs/mcp-server.md`, branch `feat/mcp`, worker). Then step 4 docs, then push and PR.
+- [ ] MCP live smoke test: one real call per tool with a small `PENTIMENTO_MAX_USD`; test from a real client (needs the Gemini key inline).
 
 ## Next
 
@@ -18,7 +18,7 @@
 
 ## Done
 
-- [x] MCP spec, step 1 (alias-free lib, `lib/nb3-validate.ts`, `lib/image-size.ts`) and step 2a (`mcp/` package, spend cap, path guard) merged on local `feat/mcp`.
+- [x] MCP server (PR #16): `mcp/` package with 7 tools, spend cap with reservations, path and startup guards, README; two security-review rounds fixed. Mock and stdio tested only.
 - [x] PRs #13 and #14: new screenshots (real Kie split of a generated photo), 8K dropped from the roadmap; GitHub About text updated.
 - [x] Phase F (PR #15): Upscale 2K or 4K for the selected or all visible layers, cost shown first, originals hidden.
 - [x] Phase E (PR #11): Cut out, Depth map, Normals map (Google only, mock-tested).

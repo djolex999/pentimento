@@ -2,9 +2,9 @@
 
 ## Where we left off
 
-Pentimento is public (github.com/djolex999/pentimento, MIT). `main` (769298c, PRs #1 to #15 merged) has every specced phase: Export, Presets, Saved projects, Edit with prompt (reference images), Cut out, Maps (depth, normals), Upscale (2K, 4K), refreshed screenshots and About text. 8K is intentionally not wanted.
+Pentimento is public (github.com/djolex999/pentimento, MIT). `main` (92495bd, PRs #1 to #16 merged) has every specced phase (Export, Presets, Saved projects, Edit with prompt, Cut out, Maps, Upscale) plus the MCP server: `mcp/` package (`pentimento-mcp`, SDK 1.32.2, zod 4.6.7) with 7 tools (split, transparent, edit, mask_edit, cutout, map, upscale), `PENTIMENTO_MAX_USD` spend cap with reserve/settle for parallel calls, path guard (allowed folders, symlink-safe, never overwrites, broad working directory dropped when folders are configured), startup guard, progress notifications. Docs: `mcp/README.md`, spec `docs/specs/mcp-server.md`. 8K is intentionally not wanted.
 
-Now building the MCP server (spec: `docs/specs/mcp-server.md`) on the LOCAL branch `feat/mcp` (not pushed, no PR). Done and merged on it, all reviewed by me: spec; step 1 (server-side `lib/` made alias-free, request validation moved to `lib/nb3-validate.ts` with the route now a thin wrapper and identical messages, `lib/image-size.ts` with PNG and JPEG header reading, checks); step 2a (`mcp/` package: `package.json` with `@modelcontextprotocol/sdk` 1.32.2 and `zod` 4.6.7 exact, the user approved exactly these two; `tsconfig.json` NodeNext compiling `../lib` into `mcp/dist`; `src/budget.ts` spend cap with `PENTIMENTO_MAX_USD`; `src/paths.ts` path guard; `mcp/scripts/budget.check.mjs` and `paths.check.mjs`; `npm run check` in `mcp/` passes). Last commit on `feat/mcp`: 7459b2f (spec gains a startup guard).
+The old branch `feat/mcp` still exists locally and on origin (merged; deleting it needs your OK).
 
 ## In flight
 
@@ -19,9 +19,8 @@ Now building the MCP server (spec: `docs/specs/mcp-server.md`) on the LOCAL bran
 
 ## Next session: start here
 
-1. Step 2b of `docs/specs/mcp-server.md`: write the worker spec for `mcp/src/tools.ts` (handlers take a `runner` function so tests stub the model; the 7 tools in the spec table), `mcp/src/server.ts` (McpServer, stdio, tool annotations, progress notifications every ~5 s via a timer, startup guard: refuse to start when cwd is `/` or the home folder and `PENTIMENTO_ALLOWED_DIRS` is unset, keys from env only, nothing on stdout except the protocol), checks (argument to `Nb3Request` mapping per tool, in-memory client to server round trip with a stubbed runner), then step 4 docs (`mcp/README.md` with the client config snippet, env table, spend cap, limits; one line in the main README; note that `mcp/` needs the root `npm install` for `tsc` and `@types/node`). Use SDK v1.32.2 docs (the v2 beta has different handler signatures). Edit uses `nearestAspectRatio` from the real image size (`lib/image-size.ts`) and does not resize the result.
-2. Review it, browser is not needed; test the built server with the SDK client or by hand, then docs, then commit, push `feat/mcp`, open the PR (user approves each push, PR and merge).
-3. Then one real smoke test per op with a small cap (needs the Gemini key inline).
-4. Later: Create SVG tool, phase G PSD export, phase E leftover (instance segmentation, decoding maps), LinkedIn post (text only in an earlier conversation).
+1. Live smoke test of the MCP tools, one per op, with `PENTIMENTO_MAX_USD` small (needs the Gemini key inline from the user; Kie works for transparent, layers, edit). Check progress notifications on a slow call and whether upscale keeps the alpha channel.
+2. Test the server from a real client (Claude Desktop or `claude mcp add`) from a home-folder working directory with `PENTIMENTO_ALLOWED_DIRS` set.
+3. Later: Create SVG tool for MCP, phase G PSD export, phase E leftover (instance segmentation, decoding maps), LinkedIn post (text only in an earlier conversation).
 
-dsworker lessons: put failure-path behaviour in the spec explicitly; check where a named thing really lives; a one-condition slip is cheaper to fix by hand than another round; scope `lib/nb3-client.ts` when a new op has no prompt.
+dsworker lessons: put failure-path behaviour in the spec explicitly (the MCP output-folder-after-paid-call bug); check where a named thing really lives; a one-condition slip is cheaper to fix by hand than another round; the automated security review found real issues in paths and budget after the worker's own review, so run a security pass on anything that touches files or money.
