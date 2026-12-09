@@ -22,14 +22,14 @@ colors:
   checker-dark: "#d8dadf"
 typography:
   family: { fontFamily: "Hanken Grotesk (next/font, var --font-ui)", fallback: "system-ui, sans-serif" }
-  base: { fontSize: 13px, fontWeight: 400, lineHeight: normal, numerals: tabular }
+  base: { fontSize: 13px (text-ui), fontWeight: 400, lineHeight: normal, numerals: tabular }
   title: { fontSize: 16px (text-base), fontWeight: 600 }
   header-name: { fontSize: 13px, fontWeight: 600, letterSpacing: tight }
   section-title: { fontSize: 12px (text-xs), fontWeight: 600 }
   body: { fontSize: 13px, fontWeight: 400, lineHeight: relaxed (empty state) or snug }
   control: { fontSize: 12px-13px, fontWeight: 500-600 }
-  meta: { fontSize: 11px, fontWeight: 400-500 }
-  rail-label: { fontSize: 10px, fontWeight: 500 }
+  meta: { fontSize: 11px (text-meta), fontWeight: 400-500 }
+  rail-label: { fontSize: 10px (text-micro), fontWeight: 500 }
 rounded:
   md: 6px
   lg: 8px
@@ -137,11 +137,14 @@ Accessibility facts: accent-ink on accent and ink on panel both clear 4.5:1; `fa
 
 ## Known drift
 
-1. The checkerboard is defined twice with raw hex: `components/Editor.tsx:61-63` (16px) and `components/LayerPanel.tsx:34-36` (8px). Proposed fix: add `--color-checker-*` tokens and one shared style helper.
-2. The mask colour `rgba(244, 63, 94, 0.6)` is hard-coded in `components/Editor.tsx:872` and `components/Editor.tsx:882` (Konva takes no CSS variables). Proposed fix: one `MASK_COLOR` constant.
-3. The image-frame shadow uses raw `rgba(0,0,0,0.5)` (`components/Editor.tsx:824`). Low priority.
-4. Off-scale text sizes: `text-[13px]` x8, `text-[11px]` x5, `text-[10px]` x1 in components. They are deliberate (13px base) but not tokenised; proposed fix: `--text-*` entries in `@theme`.
-5. `--color-danger` (`#ff7a89`) and the mask rose (`#f43f5e`) are two different reds. Intended (UI text vs canvas paint) but undocumented in code.
-6. The logo palette (periwinkle `#8795ff`, sepia `#c8a977`) is duplicated by hand in `app/globals.css`; there is no single source.
+Fixed in the token-drift change:
+- The checkerboard now comes from `checkerboardStyle()` in `components/checkerboard.ts`, with colours in `--checker-light` and `--checker-dark` (`app/globals.css`).
+- The mask colour is a single `MASK_COLOR` constant in `components/Editor.tsx` (Konva cannot read CSS variables, so keep it in sync with `colors.mask-paint` above).
+- The 13, 11 and 10px sizes are tokens: `text-ui`, `text-meta` and `text-micro`.
+
+Still open:
+1. The image-frame shadow uses a raw `rgba(0,0,0,0.5)` (`components/Editor.tsx`). Low priority.
+2. `--color-danger` (`#ff7a89`) and the mask rose (`#f43f5e`) are two different reds. Intended (UI text versus canvas paint) but undocumented in code.
+3. The logo palette (periwinkle `#8795ff`, sepia `#c8a977`) is copied by hand into `app/globals.css`; there is no single source.
 
 Sections omitted for lack of evidence: tables, modals, a light theme, a success colour. The Pentimento UI has none.

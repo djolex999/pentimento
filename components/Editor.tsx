@@ -26,6 +26,7 @@ import {
   PanelIcon,
   UploadIcon,
 } from "@/components/icons";
+import { checkerboardStyle } from "@/components/checkerboard";
 import { LayerPanel, type LayerItem } from "@/components/LayerPanel";
 import { Segmented } from "@/components/Segmented";
 import { ToolRail } from "@/components/ToolRail";
@@ -57,13 +58,10 @@ const THINKING_OPTIONS: { value: Nb3Thinking; label: string }[] = [
   { value: "high", label: "High" },
 ];
 
-const CHECKERBOARD_STYLE: CSSProperties = {
-  backgroundColor: "#f4f5f7",
-  backgroundImage:
-    "linear-gradient(45deg, #d8dadf 25%, transparent 25%), linear-gradient(-45deg, #d8dadf 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #d8dadf 75%), linear-gradient(-45deg, transparent 75%, #d8dadf 75%)",
-  backgroundSize: "16px 16px",
-  backgroundPosition: "0 0, 0 8px, 8px -8px, -8px 0",
-};
+const CHECKERBOARD_STYLE: CSSProperties = checkerboardStyle(16);
+
+// Konva cannot read CSS variables; keep in sync with "mask-paint" in DESIGN.md.
+const MASK_COLOR = "rgba(244, 63, 94, 0.6)";
 
 type BusyAction = "upload" | "layers" | "transparent" | "svg" | "mask";
 
@@ -203,7 +201,7 @@ function UploadControl({ busy, uploading, variant, onChange }: UploadControlProp
       : "border border-line-strong bg-raised px-3 py-1.5 text-ink hover:bg-hover";
   return (
     <label
-      className={`inline-flex items-center justify-center gap-2 rounded-lg text-[13px] font-semibold transition-colors focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent ${look} ${
+      className={`inline-flex items-center justify-center gap-2 rounded-lg text-ui font-semibold transition-colors focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent ${look} ${
         busy ? "cursor-not-allowed opacity-50" : "cursor-pointer"
       }`}
     >
@@ -668,7 +666,7 @@ export function Editor() {
   const statusText = pending ? PENDING_LABELS[pending] : "Ready";
   const sectionTitle = "text-xs font-semibold text-ink";
   const secondaryButton =
-    "inline-flex items-center justify-center gap-2 rounded-lg border border-line-strong bg-raised px-3 py-1.5 text-[13px] font-semibold text-ink transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-raised";
+    "inline-flex items-center justify-center gap-2 rounded-lg border border-line-strong bg-raised px-3 py-1.5 text-ui font-semibold text-ink transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-raised";
 
   return (
     <div
@@ -685,7 +683,7 @@ export function Editor() {
             unoptimized
             className="h-[26px] w-[26px]"
           />
-          <h1 className="text-[13px] font-semibold tracking-tight">
+          <h1 className="text-ui font-semibold tracking-tight">
             Pentimento
           </h1>
         </div>
@@ -709,7 +707,7 @@ export function Editor() {
             <a
               href={`data:${svgDownload.mime};base64,${svgDownload.data}`}
               download="nb3-result.svg"
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-[13px] font-semibold text-accent-ink transition hover:brightness-110"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-ui font-semibold text-accent-ink transition hover:brightness-110"
             >
               <DownloadIcon className="h-4 w-4" />
               Download SVG
@@ -800,7 +798,7 @@ export function Editor() {
                 <h2 className="mt-4 text-base font-semibold">
                   Drop an image to start
                 </h2>
-                <p className="mt-1.5 max-w-xs text-[13px] leading-relaxed text-dim">
+                <p className="mt-1.5 max-w-xs text-ui leading-relaxed text-dim">
                   PNG or JPEG. It becomes your first layer. From there you can
                   split it into parts, make it transparent, create an SVG, or
                   paint a mask to edit one area.
@@ -869,7 +867,7 @@ export function Editor() {
                               x={points[0]}
                               y={points[1]}
                               radius={strokeWidth / 2}
-                              fill="rgba(244, 63, 94, 0.6)"
+                              fill={MASK_COLOR}
                               listening={false}
                             />
                           );
@@ -879,7 +877,7 @@ export function Editor() {
                           <Line
                             key={strokeIndex}
                             points={points}
-                            stroke="rgba(244, 63, 94, 0.6)"
+                            stroke={MASK_COLOR}
                             strokeWidth={strokeWidth}
                             lineCap="round"
                             lineJoin="round"
@@ -914,7 +912,7 @@ export function Editor() {
               className="absolute inset-x-3 bottom-3 z-20 mx-auto flex max-w-lg items-start gap-3 rounded-xl border border-danger/40 bg-panel px-3.5 py-3 shadow-2xl"
             >
               <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
-              <p className="min-w-0 flex-1 text-[13px] leading-snug text-ink">
+              <p className="min-w-0 flex-1 text-ui leading-snug text-ink">
                 {error}
               </p>
               <button
@@ -962,9 +960,9 @@ export function Editor() {
                 onChange={(event) => setPrompt(event.target.value)}
                 rows={3}
                 placeholder="Describe the change, e.g. remove the lamp and rebuild the wall behind it"
-                className="w-full resize-none rounded-lg border border-line-strong bg-app px-3 py-2 text-[13px] leading-snug text-ink placeholder:text-faint focus:border-accent focus-visible:outline-none"
+                className="w-full resize-none rounded-lg border border-line-strong bg-app px-3 py-2 text-ui leading-snug text-ink placeholder:text-faint focus:border-accent focus-visible:outline-none"
               />
-              <p className="mt-1 text-[11px] text-faint">
+              <p className="mt-1 text-meta text-faint">
                 Mask edits only change the painted area.
               </p>
             </div>
@@ -1010,7 +1008,7 @@ export function Editor() {
                   onChange={(event) => setBrushSize(Number(event.target.value))}
                   className="w-full accent-accent"
                 />
-                <p className="text-[11px] leading-snug text-faint">
+                <p className="text-meta leading-snug text-faint">
                   Paint on the canvas to choose the area to change in{" "}
                   {selectedLayer.name}, then run Mask edit.
                 </p>
@@ -1029,7 +1027,7 @@ export function Editor() {
       </div>
 
       <footer
-        className="flex h-7 shrink-0 items-center gap-4 overflow-hidden whitespace-nowrap border-t border-line bg-panel px-3 text-[11px] text-dim"
+        className="flex h-7 shrink-0 items-center gap-4 overflow-hidden whitespace-nowrap border-t border-line bg-panel px-3 text-meta text-dim"
       >
         <span>
           {statusLayer
