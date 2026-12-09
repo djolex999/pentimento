@@ -828,13 +828,26 @@ export function Editor() {
       return;
     }
 
+    let referencedImage = 0;
+    for (const match of text.matchAll(/\bimages?\s+([2-9])\b/gi)) {
+      referencedImage = Math.max(referencedImage, Number(match[1]));
+    }
+    if (referencedImage > 0 && referencedImage - 1 > references.length) {
+      setError(
+        `The prompt refers to Image ${referencedImage} but only ${references.length} reference image${
+          references.length === 1 ? " is" : "s are"
+        } added.`,
+      );
+      return;
+    }
+
     setError(null);
     setSvgDownload(null);
     setEditNote(null);
     setPending("edit");
 
     try {
-      const { ratio, stretch } = nearestAspectRatio(
+      const { ratio } = nearestAspectRatio(
         selectedLayer.width,
         selectedLayer.height,
       );
@@ -854,12 +867,35 @@ export function Editor() {
         return;
       }
 
-      const resized = await resizeImageTo(
-        first,
-        selectedLayer.width,
-        selectedLayer.height,
-      );
-      await addImagesAsLayers([resized], "Edit");
+      let stretch: number | null = null;
+      try {
+        const returned = await loadImageDimensions(
+          `data:${first.mime};base64,${first.data}`,
+        );
+        if (returned.width > 0 && returned.height > 0) {
+          const layerRatio = selectedLayer.width / selectedLayer.height;
+          const returnedRatio = returned.width / returned.height;
+          stretch =
+            Math.max(layerRatio, returnedRatio) /
+              Math.min(layerRatio, returnedRatio) -
+            1;
+        }
+      } catch {
+        stretch = null;
+      }
+
+      let result: Nb3Image = first;
+      let resizeFailed = false;
+      try {
+        result = await resizeImageTo(
+          first,
+          selectedLayer.width,
+          selectedLayer.height,
+        );
+      } catch {
+        resizeFailed = true;
+      }
+      await addImagesAsLayers([result], "Edit");
 
       // The check is advisory: if it cannot run, the edit still stands.
       const check = await checkSplit(
@@ -869,11 +905,16 @@ export function Editor() {
           width: selectedLayer.width,
           height: selectedLayer.height,
         },
-        [resized],
+        [result],
       ).catch(() => null);
 
       const notes: string[] = [];
-      if (stretch > 0.02) {
+      if (resizeFailed) {
+        notes.push(
+          "The result could not be resized to fit the layer, so it was added at its original size.",
+        );
+      }
+      if (stretch !== null && stretch > 0.02) {
         notes.push(
           `The result was resized to fit the layer and stretched by ${(
             stretch * 100
