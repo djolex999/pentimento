@@ -461,6 +461,19 @@ export async function saveProject(
       const imagesStore = transaction.objectStore(IMAGES_STORE);
 
       const write = () => {
+        for (const layer of input.layers) {
+          const key = imageKey(input.id, layer.id);
+          if (pendingImages.has(key)) continue;
+          if (!existingImageKeys.includes(key)) {
+            fail(
+              new ProjectsDbError(
+                `Layer "${layer.name || layer.id}" has no saved image, so the project was not saved.`,
+              ),
+            );
+            return;
+          }
+        }
+
         const existing = parseProjectRecord(rawExisting);
         const thumbnail =
           input.thumbnail === undefined

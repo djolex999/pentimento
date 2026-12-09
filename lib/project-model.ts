@@ -168,9 +168,12 @@ export function parseProjectRecord(value: unknown): ProjectRecord | null {
   if (!isBlobOrNull(thumbnail)) return null;
 
   const parsedLayers: StoredLayer[] = [];
+  const layerIds = new Set<string>();
   for (const layer of layers) {
     const parsedLayer = parseLayer(layer);
     if (!parsedLayer) return null;
+    if (layerIds.has(parsedLayer.id)) return null;
+    layerIds.add(parsedLayer.id);
     parsedLayers.push(parsedLayer);
   }
 

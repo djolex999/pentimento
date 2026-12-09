@@ -107,6 +107,23 @@ assert.deepEqual(parsed.settings, validRecord.settings);
 assert.deepEqual(parsed.layers, validRecord.layers);
 assert.equal(parsed.thumbnail, thumbnail);
 
+assert.equal(
+  parseProjectRecord({
+    ...validRecord,
+    layers: [validRecord.layers[0], { ...validRecord.layers[0] }],
+  }),
+  null,
+);
+assert.ok(
+  parseProjectRecord({
+    ...validRecord,
+    layers: [
+      validRecord.layers[0],
+      { ...validRecord.layers[0], id: "layer-2", name: "Background" },
+    ],
+  }),
+);
+
 assert.equal(parseProjectRecord({ ...validRecord, id: undefined }), null);
 assert.equal(parseProjectRecord({ ...validRecord, createdAt: "1000" }), null);
 assert.equal(parseProjectRecord({ ...validRecord, thumbnail: "thumbnail" }), null);
