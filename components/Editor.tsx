@@ -20,6 +20,7 @@ import {
 } from "react-konva";
 import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { BusyOverlay } from "@/components/BusyOverlay";
+import { ExportMenu } from "@/components/ExportMenu";
 import {
   AlertIcon,
   CloseIcon,
@@ -781,6 +782,7 @@ export function Editor() {
               Download SVG
             </button>
           )}
+          <ExportMenu layers={layers} onError={setError} />
           <button
             type="button"
             onClick={() => setInspectorOpen((open) => !open)}
