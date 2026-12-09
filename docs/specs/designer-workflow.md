@@ -33,7 +33,7 @@ Acceptance: a 5-layer 2K split exports a zip that opens in macOS Archive Utility
 
 ## Phase B: Presets
 
-1. **Built-in presets** in `lib/presets.ts` as a typed array `{ id, label, op, prompt, layerCount?, imageSize? }`. Applying a preset fills the prompt, sets split parts and image size where given, and selects the tool; it does not run anything.
+1. **Built-in presets** in `lib/presets.ts` as a typed array `{ id, label, op, prompt, layerCount?, imageSize? }`. Applying a preset fills the prompt and sets split parts and image size where given; it does not run anything or select a tool (the tool-rail buttons run the operation), and each preset shows a tag for the tool it is meant for.
 2. Starting set (editable wording):
    - Product on clean background (transparent): "Cut out the product exactly as it appears and place it on a transparent background. Keep its edges, shadows and reflections natural. Do not change its shape, color or text."
    - Separate text from photo (layers): "Layer 1 is the photo with all text removed and the background rebuilt. Layer 2 is all the text, exactly as written, in its original place."
@@ -41,7 +41,7 @@ Acceptance: a 5-layer 2K split exports a zip that opens in macOS Archive Utility
    - Foreground occluder (layers): "Put anything in front of the subject (grass, fences, railings, hair) in its own top layer. Keep the subject exactly as visible and do not invent the hidden parts."
    - Remove an object (mask): "Remove the painted object and rebuild what is behind it so it matches the surroundings."
    - Logo to SVG (svg): "Recreate this logo as clean layered vector shapes with named layers."
-3. **User presets.** "Save as preset" next to the prompt box stores `{ label, op, prompt, layerCount, imageSize }` in `localStorage` under `pentimento.presets.v1` (small data, so no IndexedDB). Rename and delete in a simple list. Built-ins cannot be edited or deleted.
+3. **User presets.** "Save as preset" next to the prompt box stores `{ label, op, prompt, layerCount, imageSize }` in `localStorage` under `pentimento.presets.v1` (small data, so no IndexedDB). Delete from a simple list (rename is not in v1). Built-ins cannot be edited or deleted.
 4. UI: a "Presets" menu above the prompt, using the existing `Segmented` and button styles; keyboard reachable.
 
 Acceptance: applying each built-in sets the controls shown above; a saved user preset survives a reload; corrupt `localStorage` JSON is ignored, not thrown (validate on read).
