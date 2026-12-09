@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 
-function realOrResolved(p: string): string {
+export function realOrResolved(p: string): string {
   try {
     return realpathSync(p);
   } catch {
@@ -9,9 +9,20 @@ function realOrResolved(p: string): string {
   }
 }
 
+// One parser for PENTIMENTO_ALLOWED_DIRS, shared by the startup guard and the
+// path guard so they can never disagree about the same value.
+export function parseAllowedDirEntries(
+  env: Record<string, string | undefined>,
+): string[] {
+  return (env.PENTIMENTO_ALLOWED_DIRS ?? "")
+    .split(path.delimiter)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
 // True for the filesystem root, the home folder, or any folder that contains
 // the home folder (such as /Users): allowing it would allow far too much.
-function isTooBroad(realDir: string, realHome: string): boolean {
+export function isTooBroad(realDir: string, realHome: string): boolean {
   if (path.parse(realDir).root === realDir) return true;
   const rel = path.relative(realDir, realHome);
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
@@ -27,10 +38,7 @@ export function assertSafeWorkingDir(
   env: Record<string, string | undefined>,
 ): void {
   const realHome = realOrResolved(home);
-  const configured = (env.PENTIMENTO_ALLOWED_DIRS ?? "")
-    .split(path.delimiter)
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
+  const configured = parseAllowedDirEntries(env);
 
   for (const entry of configured) {
     if (isTooBroad(realOrResolved(path.resolve(cwd, entry)), realHome)) {

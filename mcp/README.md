@@ -79,7 +79,7 @@ Before each call the server estimates the cost and refuses the call if it would 
 - Outputs go to `outputDir` or `PENTIMENTO_OUT_DIR`, which must also be inside an allowed folder. Files are named `<input>-<op>-<n>` and an existing file is never overwritten.
 - If the server starts with the working directory set to `/` or your home folder (common for desktop clients) and `PENTIMENTO_ALLOWED_DIRS` is not set, it refuses to start, because "the working directory" would then allow everything. Set `PENTIMENTO_ALLOWED_DIRS` to the folders you want the agent to use.
 - The server also refuses to start when a `PENTIMENTO_ALLOWED_DIRS` entry (or the working directory, when none is set) is the filesystem root, your home folder, or a folder that contains it. Paths are compared after resolving symlinks.
-- The working directory stays an allowed folder even when `PENTIMENTO_ALLOWED_DIRS` is set. Start the server from a folder you are happy to expose.
+- The working directory is also an allowed folder, unless it is the filesystem root, your home folder or a folder containing it and `PENTIMENTO_ALLOWED_DIRS` is set: then only the listed folders count. Start the server from a folder you are happy to expose.
 
 ## Slow calls and cancelling
 

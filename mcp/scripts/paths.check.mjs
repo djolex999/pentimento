@@ -36,6 +36,37 @@ try {
     [path.resolve(tmp, "cwd"), "/a", "/b"],
   );
 
+  // A too-broad working directory is dropped when folders are configured.
+  {
+    const fakeHome = path.join(tmp, "fake-home");
+    await fs.mkdir(fakeHome, { recursive: true });
+    const only = path.join(fakeHome, "Pictures");
+    await fs.mkdir(only);
+    const env = { PENTIMENTO_ALLOWED_DIRS: ` ${only} ` }; // padded: must be trimmed
+    for (const broadCwd of [fakeHome, "/", path.dirname(fakeHome)]) {
+      assert.deepEqual(readAllowedDirs(broadCwd, env, fakeHome), [only]);
+    }
+    // A normal project folder stays allowed alongside configured ones.
+    assert.deepEqual(readAllowedDirs(path.join(tmp, "cwd"), env, fakeHome), [
+      path.resolve(tmp, "cwd"),
+      only,
+    ]);
+    // A symlinked working directory pointing at home is judged by its target.
+    const link = path.join(tmp, "home-link");
+    await fs.symlink(fakeHome, link);
+    assert.deepEqual(readAllowedDirs(link, env, fakeHome), [only]);
+
+    const broadGuard = createPathGuard({
+      allowedDirs: readAllowedDirs(fakeHome, env, fakeHome),
+    });
+    const other = path.join(fakeHome, "Documents-secret.png");
+    const inOnly = path.join(only, "ok.png");
+    await fs.writeFile(other, Uint8Array.from([1]));
+    await fs.writeFile(inOnly, Uint8Array.from([2]));
+    await assert.rejects(broadGuard.assertInputFile(other), /outside the allowed folders/);
+    assert.equal((await broadGuard.assertInputFile(inOnly)).bytes.length, 1);
+  }
+
   const guard = createPathGuard({ allowedDirs: [root] });
 
   // Input inside the allowed root.

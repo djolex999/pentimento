@@ -6,7 +6,9 @@ import {
   stat,
   type FileHandle,
 } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { isTooBroad, parseAllowedDirEntries, realOrResolved } from "./startup";
 
 const MAX_INPUT_BYTES = 20 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = new Set([".png", ".jpg", ".jpeg"]);
@@ -23,14 +25,20 @@ export type PathGuard = {
   ): Promise<string>;
 };
 
+// The working directory is an allowed root, except when it is the filesystem
+// root, the home folder or a folder containing home AND folders are configured:
+// then only the configured ones count (startup.ts refuses to start with a broad
+// working directory and nothing configured).
 export function readAllowedDirs(
   cwd: string,
   env: Record<string, string | undefined>,
+  home: string = os.homedir(),
 ): string[] {
-  const configured = (env.PENTIMENTO_ALLOWED_DIRS ?? "")
-    .split(path.delimiter)
-    .filter((entry) => entry.length > 0)
-    .map((entry) => path.resolve(cwd, entry));
+  const configured = parseAllowedDirEntries(env).map((entry) =>
+    path.resolve(cwd, entry),
+  );
+  const cwdBroad = isTooBroad(realOrResolved(cwd), realOrResolved(home));
+  if (cwdBroad && configured.length > 0) return configured;
   return [path.resolve(cwd), ...configured];
 }
 
