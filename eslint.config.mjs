@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Compiled output of the separate MCP package.
+    "mcp/dist/**",
   ]),
 ]);
 

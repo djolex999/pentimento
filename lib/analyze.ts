@@ -1,5 +1,5 @@
 import { GoogleGenAI, Type } from "@google/genai";
-import type { ImageInput } from "@/lib/image-input";
+import type { ImageInput } from "./image-input";
 
 // Any current Gemini text model with vision works; override with ANALYZER_MODEL.
 const DEFAULT_MODEL = "gemini-3.5-flash";

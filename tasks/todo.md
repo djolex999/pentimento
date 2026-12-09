@@ -2,30 +2,25 @@
 
 ## Now
 
-- [ ] Merge the phase F PR (`feat/upscale`), then one real Google call per new op (cutout, depth, normals, upscale) to confirm the shape; check whether upscale keeps the alpha of a cut-out layer.
+- [ ] MCP server, step 2b: tools, server, checks (spec `docs/specs/mcp-server.md`, branch `feat/mcp`, worker). Then step 4 docs, then push and PR.
 
 ## Next
 
-- [ ] Same Edit on Google (needs Gemini key inline from the user), on a camera photo, and the relight, shadows and change-text presets on a real photo.
-- [ ] Phase E leftover: instance segmentation and decoding maps into metres or vectors.
-- [ ] Spec for extracting a `core` package and a TypeScript MCP server (tools take file paths, progress for slow jobs, `PENTIMENTO_MAX_USD` spend cap).
-- [ ] Browser test of a real 5-layer split project (costs credits), two tabs on one project, Firefox and Safari storage; resize-failure fallback and reference removal in the Edit flow.
+- [ ] One real Google call per op (cutout, depth, normals, upscale, edit) with a small cap; check whether upscale keeps the alpha of a cut-out layer. Gemini key must be supplied inline by the user.
+- [ ] Phase G PSD export, Create SVG tool for MCP, phase E leftover (instance segmentation, decoding maps into metres or vectors).
+- [ ] Browser test of a real 5-layer split project, two tabs on one project, Firefox and Safari storage; resize-failure fallback and reference removal in Edit.
 - [ ] Verify Create SVG end to end (active Download SVG state) in the browser; only mocked PNG so far.
 - [ ] Check the V/B shortcuts and drag-and-drop upload in the browser.
 - [ ] Check app/icon.png versus app/favicon.ico: which one the browser actually shows.
 - [ ] Add one line to AGENTS.md or CLAUDE.md: "UI work: read DESIGN.md first" (needs the user's yes).
-- [ ] README note that `tsc --noEmit` fails on a fresh clone until a first `next build` (Next generates `LayoutProps`).
+- [ ] README note that `tsc --noEmit` fails on a fresh clone until a first `next build` (Next generates `LayoutProps`), and that the type-stripping checks need Node 22.
 - [ ] Rotate the Gemini, DeepSeek and Kie keys that were pasted into a chat.
 
 ## Done
 
-- [x] Phase F built and mock-tested on `feat/upscale`: Upscale 2K or 4K for the selected or all visible layers, cost shown first, originals hidden. Wide ratios were already in `lib/aspect.ts`.
-- [x] Phase E built and mock-tested on `feat/cutout-maps`: Cut out (one transparent layer per named object), Depth map, Normals map; Google only; stretch notes; selection stays on the source layer for maps.
-- [x] Phase D merged (PR #10) and wrap test run on Kie 2026-12-09 (generated crumpled bag, logo as Image 2, about $0.04): wrap follows the folds, rest unchanged; outline slightly detached.
-- [x] Phase D contents: `edit` op for Google and Kie, `lib/aspect.ts`, resize to layer size, reference images, Edit button, 4 presets, drift and stretch notes.
-- [x] Cleanup: merged local and remote branches deleted, `.playwright-mcp/` ignored (PR #9).
-- [x] Phase C: saved projects (PR #8), reviewed twice and browser-tested.
-- [x] PR #7: Mermaid diagrams for "How it works".
-- [x] Phases A and B of `docs/specs/designer-workflow.md`: Export menu (PR #5) and Presets (PR #6).
-- [x] Kie.ai backend for transparent and split (PR #3); image check, split check, usage and cost display (PR #2); README screenshots (PR #4).
-- [x] Repo made public (MIT) after a history scan for keys and personal data; GitHub About text and topics set.
+- [x] MCP spec, step 1 (alias-free lib, `lib/nb3-validate.ts`, `lib/image-size.ts`) and step 2a (`mcp/` package, spend cap, path guard) merged on local `feat/mcp`.
+- [x] PRs #13 and #14: new screenshots (real Kie split of a generated photo), 8K dropped from the roadmap; GitHub About text updated.
+- [x] Phase F (PR #15): Upscale 2K or 4K for the selected or all visible layers, cost shown first, originals hidden.
+- [x] Phase E (PR #11): Cut out, Depth map, Normals map (Google only, mock-tested).
+- [x] Phase D (PR #10): Edit with prompt and reference images; Kie wrap test passed (logo followed the folds).
+- [x] Phases A to C (PRs #5, #6, #8): Export, Presets, Saved projects; plus Kie backend, image check, split check, cost display, README diagrams, public repo (MIT).

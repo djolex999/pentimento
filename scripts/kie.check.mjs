@@ -2,14 +2,21 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks, stripTypeScriptTypes } from "node:module";
 
-// lib/kie.ts imports "@/lib/nb3": Node's type stripping does not read tsconfig
-// paths, and strip-only mode rejects the parameter properties in Nb3Error, so
-// resolve the alias and transform that one module instead.
+// Node's type stripping does not read tsconfig paths and requires file
+// extensions, and strip-only mode rejects the parameter properties in
+// Nb3Error; resolve extensionless relative imports and transform that module.
+const LIB_URL = new URL("../lib/", import.meta.url).href;
 const NB3_URL = new URL("../lib/nb3.ts", import.meta.url).href;
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === "@/lib/nb3") return nextResolve(NB3_URL, context);
+    if (
+      specifier.startsWith("./") &&
+      !/\.[a-z0-9]+$/i.test(specifier) &&
+      context.parentURL?.startsWith(LIB_URL)
+    ) {
+      return nextResolve(new URL(`${specifier}.ts`, context.parentURL).href, context);
+    }
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {

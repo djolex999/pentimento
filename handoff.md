@@ -2,27 +2,26 @@
 
 ## Where we left off
 
-Pentimento is public (github.com/djolex999/pentimento, MIT). Phase E (Cut out, Depth map, Normals map) is built on branch `feat/cutout-maps` (PR open, see below). `main` (12fcf61) has everything through PR #10: UI, image check and split check, cost display, Kie.ai backend, Export (A), Presets (B), Saved projects (C), Edit with prompt (D: `edit` op on Google and Kie, `lib/aspect.ts`, resize to layer size, up to 6 reference images, Edit button, 4 presets, README and spec updated).
+Pentimento is public (github.com/djolex999/pentimento, MIT). `main` (769298c, PRs #1 to #15 merged) has every specced phase: Export, Presets, Saved projects, Edit with prompt (reference images), Cut out, Maps (depth, normals), Upscale (2K, 4K), refreshed screenshots and About text. 8K is intentionally not wanted.
 
-Real-photo wrap test done 2026-12-09 on Kie (script `/private/tmp/claude-501/s/469399220743/scratchpad/kie-wrap-test.cjs`, uses env KIE_API_KEY; outputs `wrap-base.png`, `wrap-out.png` in the same folder): generated a crumpled white plastic bag (4:5, 1K, 14 s, 4 credits), then wrapped the Pentimento logo onto it as Image 2 (39 s, 4 credits, about $0.04 total). The logo follows the folds and creases, the rest of the bag is unchanged, the size came back unchanged. Flaws: the gold offset outline came out slightly detached and the purple looks lighter (not compared against the logo file). Caveats: AI-generated base, one run, Kie only, run by script not through the UI.
+Now building the MCP server (spec: `docs/specs/mcp-server.md`) on the LOCAL branch `feat/mcp` (not pushed, no PR). Done and merged on it, all reviewed by me: spec; step 1 (server-side `lib/` made alias-free, request validation moved to `lib/nb3-validate.ts` with the route now a thin wrapper and identical messages, `lib/image-size.ts` with PNG and JPEG header reading, checks); step 2a (`mcp/` package: `package.json` with `@modelcontextprotocol/sdk` 1.32.2 and `zod` 4.6.7 exact, the user approved exactly these two; `tsconfig.json` NodeNext compiling `../lib` into `mcp/dist`; `src/budget.ts` spend cap with `PENTIMENTO_MAX_USD`; `src/paths.ts` path guard; `mcp/scripts/budget.check.mjs` and `paths.check.mjs`; `npm run check` in `mcp/` passes). Last commit on `feat/mcp`: 7459b2f (spec gains a startup guard).
 
 ## In flight
 
-- Phase F (Upscale) is built on branch `feat/upscale`: server op `upscale` (lib/nb3.ts, Google only, 1 to 14 images, 2K or 4K, no text/aspect/thinking), `estimateUpscaleCostUsd` in lib/cost.ts, `components/UpscalePanel.tsx` and `handleUpscale` in Editor.tsx. Mock-tested in the browser; NEVER run against Google. Unknown: whether upscaling keeps the alpha channel of cut-out layers (the docs do not say). Wide ratios (1:4 etc.) were already in lib/aspect.ts from phase D.
-- Phase E: server ops `cutout`/`depth`/`normals` (lib/nb3.ts, Google only, `scripts/nb3.check.mjs`) and UI (Cut out rail button, `components/MapsPanel.tsx`). Mock-tested in the browser; NEVER run against Google (key not on disk): the cut-out prompt wording follows the docs' multi-object example, depth and normals prompts are the docs' exact text. Maps are colour pictures, not decoded. Instance segmentation not built.
-- Checks that use type stripping (`scripts/kie.check.mjs`, `nb3.check.mjs`) fail on the default Node 26; run them with Node 22: `~/.nvm/versions/node/v22.23.4/bin/node --experimental-strip-types --no-warnings scripts/<name>.check.mjs`.
-- Nothing running. Open PR: #11 (`feat/cutout-maps`, phase E).
-- Port 3000: Pentimento `next-server` (IPv6) plus an unrelated growthq Vite server (127.0.0.1). Use `http://localhost:3000`.
+- Nothing running. Worker flow: `dsworker` from the main checkout creates a worktree `~/projects/.worktrees/<branch>`; I gate it (`tsc`, `eslint`, all `scripts/*.check.mjs` on Node 22, `mcp` `npm run check`, `npm run build`), read the diff, send at most 2 fix rounds, `git merge --ff-only`, `git worktree remove --force`, `git branch -d`, log a line in `.dsworker-log.md` (git-ignored).
+- Checks that use type stripping fail on the default Node 26; use `~/.nvm/versions/node/v22.23.4/bin/node --experimental-strip-types --no-warnings scripts/<name>.check.mjs`.
+- Port 3000: Pentimento dev server (IPv6) plus an unrelated Vite app on 127.0.0.1; use `http://localhost:3000`. Port 3100 belongs to an unrelated project.
 
 ## Blockers
 
-- Gemini key is not on disk; a Google edit test needs the user to supply it inline.
+- Gemini key is not on disk: cutout, depth, normals and upscale (and edit on Google) have only been tested with mocked replies. Real call needs the key passed inline by the user. Kie works (user pasted a key earlier; do not write it to disk).
 - Keys pasted into chats (Gemini, DeepSeek, Kie) should be rotated.
 
 ## Next session: start here
 
-1. After the phase E PR is merged: one real Google call per new op to confirm the request shape (user supplies the key inline), then decide what is next (MCP server and `core` package spec, or polish).
-2. Untested: the same edit on Google, a camera photo, the relight/shadows/change-text presets, resize-failure fallback, reference removal, two tabs.
-3. Also open: `core` package plus TypeScript MCP server spec; LinkedIn post (final text only in an earlier conversation).
+1. Step 2b of `docs/specs/mcp-server.md`: write the worker spec for `mcp/src/tools.ts` (handlers take a `runner` function so tests stub the model; the 7 tools in the spec table), `mcp/src/server.ts` (McpServer, stdio, tool annotations, progress notifications every ~5 s via a timer, startup guard: refuse to start when cwd is `/` or the home folder and `PENTIMENTO_ALLOWED_DIRS` is unset, keys from env only, nothing on stdout except the protocol), checks (argument to `Nb3Request` mapping per tool, in-memory client to server round trip with a stubbed runner), then step 4 docs (`mcp/README.md` with the client config snippet, env table, spend cap, limits; one line in the main README; note that `mcp/` needs the root `npm install` for `tsc` and `@types/node`). Use SDK v1.32.2 docs (the v2 beta has different handler signatures). Edit uses `nearestAspectRatio` from the real image size (`lib/image-size.ts`) and does not resize the result.
+2. Review it, browser is not needed; test the built server with the SDK client or by hand, then docs, then commit, push `feat/mcp`, open the PR (user approves each push, PR and merge).
+3. Then one real smoke test per op with a small cap (needs the Gemini key inline).
+4. Later: Create SVG tool, phase G PSD export, phase E leftover (instance segmentation, decoding maps), LinkedIn post (text only in an earlier conversation).
 
-dsworker lessons: put failure-path behaviour in the spec explicitly (every task but the pure-server one needed a fix round); check where a named thing really lives (tool rail is `components/ToolRail.tsx`); run fix rounds from the previous worktree (they land in `.worktrees/.worktrees/<name>`); fix a one-condition slip by hand.
+dsworker lessons: put failure-path behaviour in the spec explicitly; check where a named thing really lives; a one-condition slip is cheaper to fix by hand than another round; scope `lib/nb3-client.ts` when a new op has no prompt.

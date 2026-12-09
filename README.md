@@ -151,6 +151,10 @@ sequenceDiagram
 
 The nine operations map to Gemini features like this: `transparent` uses `response_format.background: "transparent"`, `layers` is prompt-driven layer decomposition with high thinking, `mask` sends the base image and a binary PNG mask with `reference_type` annotations, `svg` uses `generation_config.image_config.task: "svg_layering"`, and `edit` sends the layer, then the reference images, then a text instruction that names them ("Image 1 is the picture to edit, Image 2 is a reference image"), with an explicit aspect ratio, `cutout` asks for one transparent PNG per named object in a single call (`background: "transparent"`), and `depth` and `normals` send the documented depth and normals prompts with high thinking and PNG output, and `upscale` sends only the images with `generation_config.image_config.task: "upscale"` and a 2K or 4K `image_size`, no text and no aspect ratio (Google rejects both).
 
+## MCP server
+
+Agents can run the same operations on image files through a local MCP server: see [mcp/README.md](mcp/README.md). It has a spend cap and only touches folders you allow.
+
 ## Things to know
 
 - **Cost and privacy.** Every generation is a paid API call, and the images you upload are sent to Google (or to Kie.ai if you turn that on) through your server. The cost shown in the status bar is an estimate from published token rates and resets when you reload; the provider's billing page is the real figure. A split returns several images, so it costs several times a single image.
