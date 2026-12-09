@@ -39,6 +39,7 @@ const OP_LABELS: Record<PresetOp, string> = {
   transparent: "Transparent",
   svg: "SVG",
   mask: "Mask edit",
+  edit: "Edit",
 };
 
 const OP_OPTIONS: { value: PresetOp; label: string }[] = [
@@ -46,6 +47,7 @@ const OP_OPTIONS: { value: PresetOp; label: string }[] = [
   { value: "transparent", label: OP_LABELS.transparent },
   { value: "svg", label: OP_LABELS.svg },
   { value: "mask", label: OP_LABELS.mask },
+  { value: "edit", label: OP_LABELS.edit },
 ];
 
 function createUserPresetId(): string {
