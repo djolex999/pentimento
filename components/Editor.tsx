@@ -1,7 +1,9 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -31,11 +33,14 @@ import {
 import { checkerboardStyle } from "@/components/checkerboard";
 import { LayerPanel, type LayerItem } from "@/components/LayerPanel";
 import { PresetMenu } from "@/components/PresetMenu";
+import { ProjectsMenu } from "@/components/ProjectsMenu";
 import { Segmented } from "@/components/Segmented";
 import type { Analysis } from "@/lib/analyze";
 import { estimateCostUsd, formatUsd } from "@/lib/cost";
 import { requestAnalysis } from "@/lib/analyze-client";
+import type { ProjectSettings } from "@/lib/project-model";
 import { checkSplit, type SplitCheck } from "@/lib/split-check";
+import { useProjects } from "@/lib/use-projects";
 import { ToolRail } from "@/components/ToolRail";
 import {
   requestNb3,
@@ -269,6 +274,83 @@ export function Editor() {
   }, []);
 
   const busy = pending !== null;
+
+  const resetTransientState = useCallback(() => {
+    setAnalysis(null);
+    setAnalysisError(null);
+    setSplitCheck(null);
+    setSvgDownload(null);
+    setStrokes([]);
+    setMaskMode(false);
+    setError(null);
+    setLastUsage(null);
+    setLastCostUsd(null);
+  }, []);
+
+  const handleProjectOpen = useCallback(
+    (project: { layers: LayerItem[]; settings: ProjectSettings }) => {
+      const nextSelectedId =
+        project.settings.selectedId &&
+        project.layers.some((layer) => layer.id === project.settings.selectedId)
+          ? project.settings.selectedId
+          : (project.layers[0]?.id ?? null);
+
+      setLayers(project.layers);
+      setPrompt(project.settings.prompt);
+      setImageSize(project.settings.imageSize);
+      setThinking(project.settings.thinking);
+      setLayerCount(project.settings.splitParts);
+      setSelectedId(nextSelectedId);
+      resetTransientState();
+    },
+    [resetTransientState],
+  );
+
+  const handleProjectReset = useCallback(() => {
+    setLayers([]);
+    setSelectedId(null);
+    setPrompt("");
+    setLayerCount(4);
+    setImageSize("2K");
+    setThinking("medium");
+    resetTransientState();
+  }, [resetTransientState]);
+
+  const projectSettings = useMemo<ProjectSettings>(
+    () => ({
+      prompt,
+      imageSize,
+      thinking,
+      splitParts: layerCount,
+      selectedId,
+    }),
+    [prompt, imageSize, thinking, layerCount, selectedId],
+  );
+
+  const {
+    projects,
+    currentId,
+    currentName,
+    status: projectStatus,
+    saveError,
+    actionError,
+    notice,
+    storageAvailable,
+    open: openProject,
+    createNew: createNewProject,
+    rename: renameProject,
+    duplicate: duplicateProject,
+    remove: removeProject,
+    dismissActionError,
+    dismissNotice,
+  } = useProjects({
+    layers,
+    settings: projectSettings,
+    busy,
+    onOpen: handleProjectOpen,
+    onReset: handleProjectReset,
+  });
+
   const selectedLayer =
     layers.find((layer) => layer.id === selectedId) ?? null;
   const visibleLayers = layers.filter((layer) => layer.visible);
@@ -724,6 +806,13 @@ export function Editor() {
   }
 
   const statusText = pending ? PENDING_LABELS[pending] : "Ready";
+  const saveWarning = !storageAvailable
+    ? "Browser storage is not available, projects will not be saved."
+    : projectStatus === "failed"
+      ? `Changes are not being saved: ${
+          saveError ?? "The browser storage operation failed."
+        }`
+      : null;
   const sectionTitle = "text-xs font-semibold text-ink";
   const secondaryButton =
     "inline-flex items-center justify-center gap-2 rounded-lg border border-line-strong bg-raised px-3 py-1.5 text-ui font-semibold text-ink transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-raised";
@@ -783,6 +872,23 @@ export function Editor() {
               Download SVG
             </button>
           )}
+          <ProjectsMenu
+            projects={projects}
+            currentId={currentId}
+            currentName={currentName}
+            status={projectStatus}
+            storageAvailable={storageAvailable}
+            notice={notice}
+            actionError={actionError}
+            busy={busy}
+            onOpen={(id) => void openProject(id)}
+            onCreateNew={() => void createNewProject()}
+            onRename={(id, name) => void renameProject(id, name)}
+            onDuplicate={(id) => void duplicateProject(id)}
+            onRemove={(id) => void removeProject(id)}
+            onDismissNotice={dismissNotice}
+            onDismissActionError={dismissActionError}
+          />
           <ExportMenu layers={layers} onError={setError} />
           <button
             type="button"
@@ -1153,6 +1259,15 @@ export function Editor() {
         {sessionCostUsd > 0 ? (
           <span title="Estimated from provider usage: Gemini token rates or Kie credits (1 credit = $0.005).">
             Session ≈{formatUsd(sessionCostUsd)}
+          </span>
+        ) : null}
+        {saveWarning ? (
+          <span
+            role="alert"
+            title={saveWarning}
+            className="min-w-0 truncate text-danger"
+          >
+            {saveWarning}
           </span>
         ) : null}
         <span className="ml-auto hidden text-faint md:inline">
