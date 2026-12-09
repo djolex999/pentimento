@@ -2,11 +2,40 @@ import { GoogleGenAI } from "@google/genai";
 
 const MODEL = "gemini-nano-banana-3";
 
-export type Nb3Op = "transparent" | "layers" | "mask" | "svg" | "edit";
+export type Nb3Op =
+  | "transparent"
+  | "layers"
+  | "mask"
+  | "svg"
+  | "edit"
+  | "cutout"
+  | "depth"
+  | "normals";
 
 export type Nb3Image = { mime: string; data: string };
 
 export const MAX_EDIT_REFERENCES = 6;
+export const MAX_CUTOUT_OBJECTS = 6;
+
+export const DEPTH_PROMPT =
+  "Produce a metric depth map of this image using a continuous rainbow gradient: " +
+  "black at 0m, dark red at 0.38m, red at 0.80m, orange at 1.28m, " +
+  "yellow at 1.83m, yellow-green at 2.47m, green at 3.23m, aquamarine at 4.14m, " +
+  "cyan at 5.28m, sky blue at 6.73m, blue at 8.71m, violet at 11.6m, " +
+  "magenta at 16.5m, pink at 27.4m, pale pink at 50m, and white at infinity. " +
+  "Blend depth smoothly without original colors, textures, or shadows. " +
+  "For transparent surfaces like glass, ignore them and predict the depth " +
+  "of the scene behind them.";
+
+export const NORMALS_PROMPT =
+  "Generate a camera-space 3D surface normal map aligned 1:1 with every pixel of this image " +
+  "(+x right, +y up, +z toward viewer; R = (1 - nx)/2 * 255, G = (1 + ny)/2 * 255, " +
+  "B = (1 + nz)/2 * 255): camera-facing (+Z) is light blue (128, 128, 255), " +
+  "left-facing (-X) is pinkish red (255, 128, 128), right-facing (+X) is teal (0, 128, 128), " +
+  "upward-facing (+Y) is light green (128, 255, 128), downward-facing (-Y) is purple (128, 0, 128), " +
+  "tilted up+camera is pale cyan (128, 218, 218), tilted left+camera is orchid pink (218, 128, 218), " +
+  "and tilted right+camera is medium blue (37, 128, 218), blending smoothly across curves " +
+  "while stripping away all lighting, shadows, and textures.";
 
 export type Nb3Request = {
   op: Nb3Op;
@@ -63,6 +92,38 @@ export class Nb3Error extends Error {
   ) {
     super(message);
   }
+}
+
+function normalizeCutoutObjects(objects: string[]): string[] {
+  const cleaned = objects
+    .map((object) => object.trim())
+    .filter((object) => object.length > 0);
+  if (cleaned.length === 0) {
+    throw new Nb3Error("cutout needs at least one object", 400);
+  }
+  if (cleaned.length > MAX_CUTOUT_OBJECTS) {
+    throw new Nb3Error(
+      `cutout supports at most ${MAX_CUTOUT_OBJECTS} objects`,
+      400,
+    );
+  }
+  return cleaned;
+}
+
+export function parseCutoutObjects(prompt: string): string[] {
+  return normalizeCutoutObjects(prompt.split(/[\n,]/));
+}
+
+export function cutoutPrompt(objects: string[]): string {
+  const list = normalizeCutoutObjects(objects);
+  const items = list.map((object, index) => `(${index + 1}) the ${object}`);
+  const numbered =
+    items.length === 1
+      ? items[0]
+      : items.length === 2
+        ? `${items[0]} and ${items[1]}`
+        : `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+  return `Extract ${list.length} separate full-canvas transparent cutout${list.length === 1 ? "" : "s"} from this image, returning one image per object in order: ${numbered}. Keep each object at its original position and scale on a transparent background.`;
 }
 
 function client(): InteractionsClient {
@@ -125,6 +186,45 @@ export function buildBody(req: Nb3Request): Record<string, unknown> {
             text:
               `Decompose this image into ${n} separate full-canvas registered layers, keeping every element at its EXACT original pixel coordinates and scale (do not re-center, enlarge, or crop any layer). ` +
               `Layer 1 is the clean, fully inpainted background with all foreground elements removed; the others are isolated elements on a transparent background. ${req.prompt}`,
+          },
+        ],
+        generation_config: { thinking_level: "high" },
+        response_format: {
+          type: "image",
+          mime_type: "image/png",
+          image_size: size,
+          ...(req.aspectRatio ? { aspect_ratio: req.aspectRatio } : {}),
+        },
+      };
+    }
+    case "cutout": {
+      if (!req.image) throw new Nb3Error("cutout requires image", 400);
+      return {
+        model: MODEL,
+        input: [
+          imageBlock(req.image),
+          { type: "text", text: cutoutPrompt(parseCutoutObjects(req.prompt)) },
+        ],
+        generation_config: { thinking_level: req.thinking ?? "high" },
+        response_format: {
+          type: "image",
+          background: "transparent",
+          mime_type: "image/png",
+          image_size: size,
+          ...(req.aspectRatio ? { aspect_ratio: req.aspectRatio } : {}),
+        },
+      };
+    }
+    case "depth":
+    case "normals": {
+      if (!req.image) throw new Nb3Error(`${req.op} requires image`, 400);
+      return {
+        model: MODEL,
+        input: [
+          imageBlock(req.image),
+          {
+            type: "text",
+            text: req.op === "depth" ? DEPTH_PROMPT : NORMALS_PROMPT,
           },
         ],
         generation_config: { thinking_level: "high" },
