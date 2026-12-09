@@ -2,12 +2,12 @@
 
 ## Now
 
-- [ ] Merge the phase E PR (`feat/cutout-maps`), then one real Google call per new op (cutout, depth, normals) to confirm the shape.
+- [ ] Merge the phase F PR (`feat/upscale`), then one real Google call per new op (cutout, depth, normals, upscale) to confirm the shape; check whether upscale keeps the alpha of a cut-out layer.
 
 ## Next
 
 - [ ] Same Edit on Google (needs Gemini key inline from the user), on a camera photo, and the relight, shadows and change-text presets on a real photo.
-- [ ] Phase F (upscale to 2K and 4K, wide aspect ratios; 8K is not wanted); phase E leftover: instance segmentation and decoding maps into metres or vectors. See the coverage table in `docs/specs/designer-workflow.md`.
+- [ ] Phase E leftover: instance segmentation and decoding maps into metres or vectors.
 - [ ] Spec for extracting a `core` package and a TypeScript MCP server (tools take file paths, progress for slow jobs, `PENTIMENTO_MAX_USD` spend cap).
 - [ ] Browser test of a real 5-layer split project (costs credits), two tabs on one project, Firefox and Safari storage; resize-failure fallback and reference removal in the Edit flow.
 - [ ] Verify Create SVG end to end (active Download SVG state) in the browser; only mocked PNG so far.
@@ -19,6 +19,7 @@
 
 ## Done
 
+- [x] Phase F built and mock-tested on `feat/upscale`: Upscale 2K or 4K for the selected or all visible layers, cost shown first, originals hidden. Wide ratios were already in `lib/aspect.ts`.
 - [x] Phase E built and mock-tested on `feat/cutout-maps`: Cut out (one transparent layer per named object), Depth map, Normals map; Google only; stretch notes; selection stays on the source layer for maps.
 - [x] Phase D merged (PR #10) and wrap test run on Kie 2026-12-09 (generated crumpled bag, logo as Image 2, about $0.04): wrap follows the folds, rest unchanged; outline slightly detached.
 - [x] Phase D contents: `edit` op for Google and Kie, `lib/aspect.ts`, resize to layer size, reference images, Edit button, 4 presets, drift and stretch notes.

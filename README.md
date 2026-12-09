@@ -27,6 +27,7 @@ The layers come from a real Nano Banana 3 split of an AI-generated photo, replay
 - **Edit with prompt.** Describe a change to the selected layer, optionally with up to 6 reference images (a logo to wrap onto a surface, a style to match), and get the result as a new layer; the original stays. Built-in presets cover relighting, shadows, changing text and wrapping a graphic. Works on Google and on Kie.ai. It redraws the whole picture, so use Mask edit to limit a change to an area.
 - **Cut out.** Type the objects you want (for example "armchair, floor lamp, plant", up to 6) and get one transparent layer per object, named after it and aligned to the canvas. Google only.
 - **Maps.** Add a depth map or a surface normals map of the selected layer as a new layer, for use in other tools. Google only. They are colour pictures, not decoded values (no metres or vectors).
+- **Upscale.** Enlarge and sharpen the selected layer, or every visible layer, to 2K or 4K. The estimated cost is shown first. The upscaled layers are added with the originals hidden, not deleted. Google only.
 - **Layer panel.** Show or hide, reorder, select and delete layers, then work on any one of them.
 - **Image check.** One cheap Gemini text call looks at the selected layer and lists what could go wrong in a split (a foreground object hiding part of a subject, glass, fine hair or fur). It suggests a layer plan and layer count, and rewrites your prompt in that style if you typed one. You apply either with one click.
 - **Split check.** After every split, the layers are stacked and compared with the original. If they differ a lot, the panel says "worth a look" and how many areas differ. It is a hint, not proof of damage.
@@ -69,7 +70,7 @@ NB3_PROVIDER=kie
 KIE_API_KEY=your-kie-key-here
 ```
 
-Transparent background, Split and Edit with prompt then go through Kie. Mask edit, SVG, Cut out and Maps still use Google, so keep `GEMINI_API_KEY` set. Kie has no mask edit, SVG or thinking setting, and it chooses the number of layers itself. Split on Kie is billed per returned layer.
+Transparent background, Split and Edit with prompt then go through Kie. Mask edit, SVG, Cut out, Maps and Upscale still use Google, so keep `GEMINI_API_KEY` set. Kie has no mask edit, SVG or thinking setting, and it chooses the number of layers itself. Split on Kie is billed per returned layer.
 
 ### Optional settings
 
@@ -141,14 +142,14 @@ sequenceDiagram
 | `lib/grid-diff.ts`, `lib/split-check.ts` | Compare split layers with the original on an 8x8 grid |
 | `lib/cost.ts` | Estimated cost from token usage |
 | `lib/presets.ts`, `components/PresetMenu.tsx` | Built-in and saved prompt presets |
-| `components/MapsPanel.tsx` | Cut out and Maps: the Maps section of the inspector (Cut out is a tool rail button) |
+| `components/MapsPanel.tsx`, `components/UpscalePanel.tsx` | Cut out, Maps and Upscale: the Maps and Upscale sections of the inspector (Cut out is a tool rail button) |
 | `lib/aspect.ts`, `lib/resize-image.ts`, `components/ReferencePanel.tsx` | Edit with prompt: nearest supported aspect ratio, resizing the result to the layer, reference images |
 | `lib/zip.ts`, `lib/flatten.ts`, `components/ExportMenu.tsx` | Export: store-only zip writer, flattening, and the menu |
 | `lib/project-model.ts`, `lib/projects-db.ts`, `lib/thumbnail.ts`, `lib/use-projects.ts`, `components/ProjectsMenu.tsx` | Saved projects: record parsing and limits, IndexedDB storage, thumbnails, the autosave hook, and the menu |
 | `lib/mask.ts` | Turns brush strokes into a strict black and white PNG at the layer's original size |
 | `components/` | Editor shell, tool rail, layer panel and canvas overlays |
 
-The eight operations map to Gemini features like this: `transparent` uses `response_format.background: "transparent"`, `layers` is prompt-driven layer decomposition with high thinking, `mask` sends the base image and a binary PNG mask with `reference_type` annotations, `svg` uses `generation_config.image_config.task: "svg_layering"`, and `edit` sends the layer, then the reference images, then a text instruction that names them ("Image 1 is the picture to edit, Image 2 is a reference image"), with an explicit aspect ratio, `cutout` asks for one transparent PNG per named object in a single call (`background: "transparent"`), and `depth` and `normals` send the documented depth and normals prompts with high thinking and PNG output.
+The nine operations map to Gemini features like this: `transparent` uses `response_format.background: "transparent"`, `layers` is prompt-driven layer decomposition with high thinking, `mask` sends the base image and a binary PNG mask with `reference_type` annotations, `svg` uses `generation_config.image_config.task: "svg_layering"`, and `edit` sends the layer, then the reference images, then a text instruction that names them ("Image 1 is the picture to edit, Image 2 is a reference image"), with an explicit aspect ratio, `cutout` asks for one transparent PNG per named object in a single call (`background: "transparent"`), and `depth` and `normals` send the documented depth and normals prompts with high thinking and PNG output, and `upscale` sends only the images with `generation_config.image_config.task: "upscale"` and a 2K or 4K `image_size`, no text and no aspect ratio (Google rejects both).
 
 ## Things to know
 

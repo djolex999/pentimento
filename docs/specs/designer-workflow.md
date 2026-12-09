@@ -95,8 +95,8 @@ Source: ai.google.dev/gemini-api/docs/interactions/image-generation. Goal: every
 | Text rendering, localized editing, multi-turn editing | Partly (prompt edits) | Phase D presets (change text, relight, shadows, wrap). Multi-turn: not planned, layers cover it. |
 | Object segmentation (cutout of named objects, fine edges) | Yes (Cut out, phase E, not yet tried on the live API) | Phase E, done: "Cut out" tool, type what to extract, one transparent layer per object. Canvas-aligned so it drops into the layer stack. |
 | Dense perception: instance segmentation, metric depth, 3D surface normals | Depth and normals yes (Maps, phase E, not yet tried on the live API); instance segmentation no | Phase E, depth and normals done; instance segmentation left out (needs decoding colour regions into masks). Original plan: "Maps" tool that adds a depth map or a normals map as a layer and an export. Instance segmentation can feed auto-masks. Output must be lossless PNG. |
-| Direct upsampling to 2K/4K (1 to 14 images; 8K is not wanted) | No | Phase F: "Upscale" on a layer or on all layers (one image per input, same order), with the cost shown first. |
-| New aspect ratios 1:4, 4:1, 1:8, 8:1 | No | Phase F: banner and strip formats for generate and edit, if a generate op is added. |
+| Direct upsampling to 2K/4K (1 to 14 images; 8K is not wanted) | Yes (Upscale, phase F, not yet tried on the live API) | Phase F, done: "Upscale" on a layer or on all layers (one image per input, same order), with the cost shown first. |
+| New aspect ratios 1:4, 4:1, 1:8, 8:1 | Partly: in `lib/aspect.ts`, so Edit can send them | Banner and strip formats for a generate op, if one is ever added. |
 | Google Search and Image Search grounding | No | Later: only useful with a text-to-image op, which Pentimento does not have yet. |
 | Video-to-image | No | Later, optional: poster or thumbnail from a video. Out of the editor's scope today. |
 
