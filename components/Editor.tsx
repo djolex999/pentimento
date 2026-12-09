@@ -31,6 +31,7 @@ import { checkerboardStyle } from "@/components/checkerboard";
 import { LayerPanel, type LayerItem } from "@/components/LayerPanel";
 import { Segmented } from "@/components/Segmented";
 import type { Analysis } from "@/lib/analyze";
+import { estimateCostUsd, formatUsd } from "@/lib/cost";
 import { requestAnalysis } from "@/lib/analyze-client";
 import { checkSplit, type SplitCheck } from "@/lib/split-check";
 import { ToolRail } from "@/components/ToolRail";
@@ -236,6 +237,7 @@ export function Editor() {
   const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
   const [pending, setPending] = useState<BusyAction | null>(null);
   const [lastUsage, setLastUsage] = useState<Nb3Usage | null>(null);
+  const [sessionCostUsd, setSessionCostUsd] = useState(0);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
@@ -361,6 +363,10 @@ export function Editor() {
   async function requestWithUsage(body: Nb3Request): Promise<Nb3Image[]> {
     const response = await requestNb3(body);
     setLastUsage(response.usage);
+    if (response.usage) {
+      const cost = estimateCostUsd(response.usage);
+      setSessionCostUsd((total) => total + cost);
+    }
     return response.images;
   }
 
@@ -375,7 +381,6 @@ export function Editor() {
         prompt.trim() || undefined,
       );
       setAnalysis(response.analysis);
-      setLastUsage(response.usage);
     } catch (analyzeError) {
       setAnalysisError(errorMessage(analyzeError));
     } finally {
@@ -1116,7 +1121,13 @@ export function Editor() {
           <span
             title={`Input ${lastUsage.input.toLocaleString()} · Output ${lastUsage.output.toLocaleString()} · Thinking ${lastUsage.thoughts.toLocaleString()}`}
           >
-            Last run {lastUsage.total.toLocaleString()} tokens
+            Last run {lastUsage.total.toLocaleString()} tokens · ≈
+            {formatUsd(estimateCostUsd(lastUsage))}
+          </span>
+        ) : null}
+        {sessionCostUsd > 0 ? (
+          <span title="Estimated from published token rates; check Google's billing page for the real figure.">
+            Session ≈{formatUsd(sessionCostUsd)}
           </span>
         ) : null}
         <span className="ml-auto hidden text-faint md:inline">
