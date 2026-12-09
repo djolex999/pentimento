@@ -1,5 +1,5 @@
 {
-  "name": "nb3-editor",
+  "name": "pentimento",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -25,5 +25,7 @@
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
-  }
+  },
+  "description": "Split images into registered layers with Nano Banana 3",
+  "license": "MIT"
 }
