@@ -12,9 +12,9 @@ A browser-based image editor that splits one picture into registered layers, pow
 
 ## Screenshots
 
-![The editor after a split: five layers in the panel, the image check suggesting a layer plan, and the split check noting that two areas differ from the original](docs/screenshots/split.png)
+![The editor after a split: five layers in the panel, the Edit, Cut out and Maps tools, and the split check noting that three areas differ from the original](docs/screenshots/split.png)
 
-![The same layers with the original and the background hidden, showing the woman, the cat and the lantern cut out on a transparent background](docs/screenshots/layers.png)
+![The same layers with the original and the background hidden, showing the florist, the dog and the bicycle cut out on a transparent background](docs/screenshots/layers.png)
 
 The layers come from a real Nano Banana 3 split of an AI-generated photo, replayed in the editor. The image check was a live call.
 
