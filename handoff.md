@@ -2,24 +2,30 @@
 
 ## Where we left off
 
-Pentimento is public (github.com/djolex999/pentimento, MIT). `main` has everything through PR #8: UI, image check and split check, cost display, Kie.ai backend, Export (A), Presets (B), Saved projects (C), README screenshots and the Mermaid "How it works" diagrams. All merged PR branches are deleted locally and on GitHub.
+Pentimento is public (github.com/djolex999/pentimento, MIT). `main` (7d443e1) has everything through PR #9: UI, image check and split check, cost display, Kie.ai backend, Export (A), Presets (B), Saved projects (C), README screenshots, Mermaid diagrams, `.gitignore` for `.playwright-mcp/`.
 
-Phase C (saved projects, PR #8): IndexedDB storage (`lib/project-model.ts`, `lib/projects-db.ts`, `lib/thumbnail.ts`), autosave hook `lib/use-projects.ts`, `components/ProjectsMenu.tsx`, wiring in `components/Editor.tsx`. Each worker task needed one fix round after review. Browser-tested on 2026-12-09 (autosave, reload restore, rename, duplicate, delete with image removal, prune to 20 with notice incl. after duplicate, simulated quota error with warning and discard confirm, layer delete removing its image). Not tested: a real 5-layer split (costs credits), two tabs, Firefox/Safari.
+Phase D (Edit with prompt) is built and browser-tested on the local branch `feat/edit-op` (head 343ad6b, 4 commits on top of main, NOT pushed, no PR yet):
+- Server: new `edit` op in `lib/nb3.ts` (Google body: base image, up to 6 references, text via `editPrompt`), `lib/kie.ts` (uploads base then references in order, only PNG/JPEG, `image_input`, explicit `aspect_ratio`), `lib/nb3-client.ts`, `app/api/nb3/route.ts` (validates image, references max 6, aspect ratio); `lib/aspect.ts` (`nearestAspectRatio`, 14 supported ratios) with `scripts/aspect.check.mjs`; `scripts/kie.check.mjs` extended.
+- UI: Edit button in `components/ToolRail.tsx` (disabled in mask mode), `handleEdit` in `components/Editor.tsx` (sends nearest ratio, resizes the result to the layer size with `lib/resize-image.ts`, adds an "Edit N" layer, advisory `checkSplit`, note about stretch and changed areas; falls back to the unresized image if the resize fails; blocks prompts that mention "Image N" without enough references), `components/ReferencePanel.tsx` (PNG/JPEG, 10 MB, max 6, not saved in projects), 4 built-in "Edit" presets in `lib/presets.ts`.
+- Uncommitted on `feat/edit-op`: `docs/specs/designer-workflow.md` (phase D rewritten with findings, coverage table for D to F), this file and `tasks/todo.md`.
 
-Phase D to F (surface edits, cutouts and depth maps, upscale and 8K) are specced in `docs/specs/designer-workflow.md` (includes a "Nano Banana 3 coverage" table from Google's docs). Nothing built yet. Before phase D: one real call to confirm the multi-reference-image request shape (Interactions API, up to 14 reference images per the docs), and check whether Kie supports it (assume Google only).
+Browser test (Playwright, mocked `/api/nb3` returning 1248x832 for a 1440x900 layer): request op "edit" with aspectRatio "3:2" and 0 or 1 references; new layer at exactly 1440x900; note "stretched by 6.7%" and "6 areas differ"; cost shown; the "Image 2 without a reference" guard sent no request; both edit layers autosaved into the project. Real Kie call (2026-12-09, 1K, 4 credits, about $0.02, 44 s): two images in, one image out, size came back different (the reason for the aspect handling), the logo looked like a patch, fold-following not proven. NOT tested: the same call on Google (shape from the docs and the mask op), a real crumpled-surface photo, the resize-failure fallback, removing references, two tabs.
+
+Verified in the main checkout on feat/edit-op: `tsc`, `eslint`, all 7 self-checks, and `next build` in the worker worktrees before merging.
 
 ## In flight
 
-- This cleanup branch `chore/cleanup-handoff` (`.gitignore` entry for `.playwright-mcp/`, handoff and todo refresh), PR pending.
-- Two servers listen on port 3000: Pentimento's `next-server` (IPv6) and an unrelated growthq Vite server (127.0.0.1). Use `http://localhost:3000` in the browser; `[::1]` did not hydrate and `127.0.0.1` is the wrong app.
+- Nothing running. dsworker log: `.dsworker-log.md` (git-ignored).
+- Two servers listen on port 3000: Pentimento's `next-server` (IPv6) and an unrelated growthq Vite server (127.0.0.1). Use `http://localhost:3000` in the browser.
 
 ## Blockers
 
-- (none). Keys the user pasted into chats (Gemini, DeepSeek, Kie) should be rotated.
+- (none). Keys the user pasted into chats (Gemini, DeepSeek, Kie) should be rotated; the Kie key was also used inline for one real call.
 
 ## Next session: start here
 
-1. Phase D: one real Interactions API call with two input images, then write the worker spec (new `edit` op in `lib/nb3.ts` and `app/api/nb3/route.ts`, "Edit with prompt" UI, reference image, presets, drift check via `lib/split-check.ts`). Test on one 1K image first; each call costs credits.
-2. Open items the user raised: a spec for extracting a `core` package plus a TypeScript MCP server (recommended over a Rust rewrite), and a LinkedIn post (final text is in the earlier conversation, not in the repo; opens with the dog-in-grass paws, research framing, "playing around", Photoshop used less and less, no money mentioned).
+1. Ask the user to commit and open the PR for `feat/edit-op` (they use their create-pr command; mention the unverified items above in the PR body). README still needs an "Edit with prompt" feature line and a file-table row (`lib/aspect.ts`, `lib/resize-image.ts`, `components/ReferencePanel.tsx`).
+2. One real test on a real photo through the app (costs about $0.02 on Kie, about $0.04 on Google at 1K): a logo on a crumpled surface, to see whether the wrap follows the folds. The Gemini key is not on disk; the user must supply it inline.
+3. Then phase E (object segmentation, depth and normals maps) and F (upscale, 8K, wide ratios) from the coverage table in the spec. Also open: a spec for a `core` package plus a TypeScript MCP server, and the LinkedIn post (final text is in the earlier conversation, not in the repo).
 
-dsworker lessons: every task so far needed one fix round and the review found a real bug each time. Put API details (headers) and failure-path behaviour (what happens to unsaved work, silent deletions) in the spec explicitly. Run fix rounds from the previous worktree; they land in `.worktrees/.worktrees/<name>`. For tiny fixes (a few lines) editing directly was cheaper than a round.
+dsworker lessons: every task needed a fix round except the pure-server one; the review keeps finding failure-path bugs (lost paid results, silent deletion, wrong notes). Put failure-path behaviour in the spec explicitly. When the spec names a file, check where the thing really lives (the tool rail is `components/ToolRail.tsx`, not `Editor.tsx`). Run fix rounds from the previous worktree; they land in `.worktrees/.worktrees/<name>`. A one-condition slip is cheaper to fix by hand than another round.

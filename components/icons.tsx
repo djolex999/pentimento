@@ -69,6 +69,16 @@ export function VectorIcon({ className }: IconProps) {
   );
 }
 
+export function EditIcon({ className }: IconProps) {
+  return (
+    <Svg className={className}>
+      <path d="M4 20l5-1L19.5 8.5a2.1 2.1 0 00-3-3L6 16z" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M6 16h4" />
+    </Svg>
+  );
+}
+
 export function WandIcon({ className }: IconProps) {
   return (
     <Svg className={className}>

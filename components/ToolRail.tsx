@@ -1,6 +1,7 @@
 import type { ComponentType } from "react";
 import {
   BrushIcon,
+  EditIcon,
   SelectIcon,
   SpinnerIcon,
   SplitIcon,
@@ -69,6 +70,7 @@ type ToolRailProps = {
   onSplit: () => void;
   onTransparent: () => void;
   onSvg: () => void;
+  onEdit: () => void;
   onMaskEdit: () => void;
 };
 
@@ -83,6 +85,7 @@ export function ToolRail({
   onSplit,
   onTransparent,
   onSvg,
+  onEdit,
   onMaskEdit,
 }: ToolRailProps) {
   return (
@@ -149,6 +152,20 @@ export function ToolRail({
           loading={pendingAction === "svg"}
           disabled={busy || maskMode}
           onClick={onSvg}
+        />
+        <RailButton
+          label="Edit"
+          hint={
+            !hasSelection
+              ? "Select a layer to edit"
+              : maskMode
+                ? "Exit mask mode to edit the whole layer"
+                : "Edit the selected layer with the prompt"
+          }
+          Icon={EditIcon}
+          loading={pendingAction === "edit"}
+          disabled={busy || maskMode || !hasSelection}
+          onClick={onEdit}
         />
         <RailButton
           label="Mask edit"

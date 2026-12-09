@@ -24,6 +24,7 @@ The layers come from a real Nano Banana 3 split of an AI-generated photo, replay
 - **Make transparent.** Generate an image with a real alpha channel (an RGBA PNG), not a fake checkerboard.
 - **Create SVG.** Ask for a layered SVG with named layers, plus a PNG preview.
 - **Mask edit.** Paint over the area you want to change and describe the change. Pixels outside the mask are left alone.
+- **Edit with prompt.** Describe a change to the selected layer, optionally with up to 6 reference images (a logo to wrap onto a surface, a style to match), and get the result as a new layer; the original stays. Built-in presets cover relighting, shadows, changing text and wrapping a graphic. Works on Google and on Kie.ai. It redraws the whole picture, so use Mask edit to limit a change to an area.
 - **Layer panel.** Show or hide, reorder, select and delete layers, then work on any one of them.
 - **Image check.** One cheap Gemini text call looks at the selected layer and lists what could go wrong in a split (a foreground object hiding part of a subject, glass, fine hair or fur). It suggests a layer plan and layer count, and rewrites your prompt in that style if you typed one. You apply either with one click.
 - **Split check.** After every split, the layers are stacked and compared with the original. If they differ a lot, the panel says "worth a look" and how many areas differ. It is a hint, not proof of damage.
@@ -66,7 +67,7 @@ NB3_PROVIDER=kie
 KIE_API_KEY=your-kie-key-here
 ```
 
-Transparent background and Split then go through Kie. Mask edit and SVG still use Google, so keep `GEMINI_API_KEY` set. Kie has no mask edit, SVG or thinking setting, and it chooses the number of layers itself. Split on Kie is billed per returned layer.
+Transparent background, Split and Edit with prompt then go through Kie. Mask edit and SVG still use Google, so keep `GEMINI_API_KEY` set. Kie has no mask edit, SVG or thinking setting, and it chooses the number of layers itself. Split on Kie is billed per returned layer.
 
 ### Optional settings
 
@@ -136,12 +137,13 @@ sequenceDiagram
 | `lib/grid-diff.ts`, `lib/split-check.ts` | Compare split layers with the original on an 8x8 grid |
 | `lib/cost.ts` | Estimated cost from token usage |
 | `lib/presets.ts`, `components/PresetMenu.tsx` | Built-in and saved prompt presets |
+| `lib/aspect.ts`, `lib/resize-image.ts`, `components/ReferencePanel.tsx` | Edit with prompt: nearest supported aspect ratio, resizing the result to the layer, reference images |
 | `lib/zip.ts`, `lib/flatten.ts`, `components/ExportMenu.tsx` | Export: store-only zip writer, flattening, and the menu |
 | `lib/project-model.ts`, `lib/projects-db.ts`, `lib/thumbnail.ts`, `lib/use-projects.ts`, `components/ProjectsMenu.tsx` | Saved projects: record parsing and limits, IndexedDB storage, thumbnails, the autosave hook, and the menu |
 | `lib/mask.ts` | Turns brush strokes into a strict black and white PNG at the layer's original size |
 | `components/` | Editor shell, tool rail, layer panel and canvas overlays |
 
-The four operations map to Gemini features like this: `transparent` uses `response_format.background: "transparent"`, `layers` is prompt-driven layer decomposition with high thinking, `mask` sends the base image and a binary PNG mask with `reference_type` annotations, and `svg` uses `generation_config.image_config.task: "svg_layering"`.
+The five operations map to Gemini features like this: `transparent` uses `response_format.background: "transparent"`, `layers` is prompt-driven layer decomposition with high thinking, `mask` sends the base image and a binary PNG mask with `reference_type` annotations, `svg` uses `generation_config.image_config.task: "svg_layering"`, and `edit` sends the layer, then the reference images, then a text instruction that names them ("Image 1 is the picture to edit, Image 2 is a reference image"), with an explicit aspect ratio.
 
 ## Things to know
 
@@ -150,6 +152,7 @@ The four operations map to Gemini features like this: `transparent` uses `respon
 - **Long requests.** The server waits for the model inside one request. That is fine locally; on a host with a short function time limit a large split can time out.
 - **Generations are slow.** Expect roughly 10 to 60 seconds per call, longer at higher sizes and thinking levels.
 - **Layered SVG is only partly vector.** Some elements come back as embedded raster images, and text may reference a web font.
+- **Edit results are resized.** The API supports only 14 aspect ratios (for example 3:2 but not 16:10), so a result can come back in a slightly different shape. Pentimento stretches it to the layer's size and says by how much when it is more than 2%. How well a graphic follows folds and creases depends on the photo and is not guaranteed; compare the two layers.
 - **Mask edits have input limits.** Google requires the base image to be at least 512x512, within its 2K budget and no wider than 8:1.
 - **Layers are regenerated, not cropped.** The model redraws each element, so fine detail can differ slightly from the original.
 - **Projects live in one browser.** They are not synced or backed up, clearing site data deletes them, and two tabs open on the same project can overwrite each other's saves. Use Export for anything you cannot lose.

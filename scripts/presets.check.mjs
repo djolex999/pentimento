@@ -7,7 +7,7 @@ import {
 } from "../lib/presets.ts";
 
 assert.equal(MAX_USER_PRESETS, 50);
-assert.equal(BUILT_IN_PRESETS.length, 6);
+assert.equal(BUILT_IN_PRESETS.length, 10);
 assert.equal(
   new Set(BUILT_IN_PRESETS.map((preset) => preset.id)).size,
   BUILT_IN_PRESETS.length,
@@ -38,8 +38,24 @@ const valid = [
     op: "transparent",
     prompt: "Cut this out.",
   },
+  {
+    id: "user-edit",
+    label: "My edit",
+    op: "edit",
+    prompt: "Relight the scene from the left.",
+  },
 ];
 assert.deepEqual(parseUserPresets(serializeUserPresets(valid)), valid);
+
+const invalidOp = [
+  {
+    id: "user-bad-op",
+    label: "Bad op",
+    op: "warp",
+    prompt: "Do something else.",
+  },
+];
+assert.deepEqual(parseUserPresets(JSON.stringify(invalidOp)), []);
 
 const longLabel = [
   {

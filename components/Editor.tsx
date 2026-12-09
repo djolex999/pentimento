@@ -34,11 +34,17 @@ import { checkerboardStyle } from "@/components/checkerboard";
 import { LayerPanel, type LayerItem } from "@/components/LayerPanel";
 import { PresetMenu } from "@/components/PresetMenu";
 import { ProjectsMenu } from "@/components/ProjectsMenu";
+import {
+  ReferencePanel,
+  type ReferenceImage,
+} from "@/components/ReferencePanel";
 import { Segmented } from "@/components/Segmented";
 import type { Analysis } from "@/lib/analyze";
+import { nearestAspectRatio } from "@/lib/aspect";
 import { estimateCostUsd, formatUsd } from "@/lib/cost";
 import { requestAnalysis } from "@/lib/analyze-client";
 import type { ProjectSettings } from "@/lib/project-model";
+import { resizeImageTo } from "@/lib/resize-image";
 import { checkSplit, type SplitCheck } from "@/lib/split-check";
 import { useProjects } from "@/lib/use-projects";
 import { ToolRail } from "@/components/ToolRail";
@@ -77,7 +83,7 @@ const CHECKERBOARD_STYLE: CSSProperties = checkerboardStyle(16);
 // Konva cannot read CSS variables; keep in sync with "mask-paint" in DESIGN.md.
 const MASK_COLOR = "rgba(244, 63, 94, 0.6)";
 
-type BusyAction = "upload" | "layers" | "transparent" | "svg" | "mask";
+type BusyAction = "upload" | "layers" | "transparent" | "svg" | "mask" | "edit";
 
 const PENDING_LABELS: Record<BusyAction, string> = {
   upload: "Loading image…",
@@ -85,6 +91,7 @@ const PENDING_LABELS: Record<BusyAction, string> = {
   transparent: "Creating a transparent image…",
   svg: "Creating an SVG…",
   mask: "Applying the mask edit…",
+  edit: "Editing the layer…",
 };
 
 type Placement = {
@@ -252,6 +259,8 @@ export function Editor() {
   const [splitCheck, setSplitCheck] = useState<SplitCheck | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [svgDownload, setSvgDownload] = useState<Nb3Image | null>(null);
+  const [references, setReferences] = useState<ReferenceImage[]>([]);
+  const [editNote, setEditNote] = useState<string | null>(null);
 
   const stageRef = useRef<Konva.Stage | null>(null);
   const drawingRef = useRef(false);
@@ -280,6 +289,8 @@ export function Editor() {
     setAnalysisError(null);
     setSplitCheck(null);
     setSvgDownload(null);
+    setReferences([]);
+    setEditNote(null);
     setStrokes([]);
     setMaskMode(false);
     setError(null);
@@ -805,6 +816,127 @@ export function Editor() {
     }
   }
 
+  async function handleEdit() {
+    if (busy) return;
+    if (!selectedLayer) {
+      setError("Select a layer to edit.");
+      return;
+    }
+    const text = prompt.trim();
+    if (!text) {
+      setError("Enter a prompt before generating.");
+      return;
+    }
+
+    let referencedImage = 0;
+    for (const match of text.matchAll(/\bimages?\s+([2-9])\b/gi)) {
+      referencedImage = Math.max(referencedImage, Number(match[1]));
+    }
+    if (referencedImage > 0 && referencedImage - 1 > references.length) {
+      setError(
+        `The prompt refers to Image ${referencedImage} but only ${references.length} reference image${
+          references.length === 1 ? " is" : "s are"
+        } added.`,
+      );
+      return;
+    }
+
+    setError(null);
+    setSvgDownload(null);
+    setEditNote(null);
+    setPending("edit");
+
+    try {
+      const { ratio } = nearestAspectRatio(
+        selectedLayer.width,
+        selectedLayer.height,
+      );
+      const images = await requestWithUsage({
+        op: "edit",
+        prompt: text,
+        image: toApiImage(selectedLayer),
+        references: references.map(({ mime, data }) => ({ mime, data })),
+        aspectRatio: ratio,
+        imageSize,
+        thinking,
+      });
+
+      const first = images[0];
+      if (!first) {
+        setError("The server returned no usable image.");
+        return;
+      }
+
+      let stretch: number | null = null;
+      try {
+        const returned = await loadImageDimensions(
+          `data:${first.mime};base64,${first.data}`,
+        );
+        if (returned.width > 0 && returned.height > 0) {
+          const layerRatio = selectedLayer.width / selectedLayer.height;
+          const returnedRatio = returned.width / returned.height;
+          stretch =
+            Math.max(layerRatio, returnedRatio) /
+              Math.min(layerRatio, returnedRatio) -
+            1;
+        }
+      } catch {
+        stretch = null;
+      }
+
+      let result: Nb3Image = first;
+      let resizeFailed = false;
+      try {
+        result = await resizeImageTo(
+          first,
+          selectedLayer.width,
+          selectedLayer.height,
+        );
+      } catch {
+        resizeFailed = true;
+      }
+      await addImagesAsLayers([result], "Edit");
+
+      // The check is advisory: if it cannot run, the edit still stands.
+      const check = await checkSplit(
+        {
+          mime: selectedLayer.mime,
+          data: selectedLayer.data,
+          width: selectedLayer.width,
+          height: selectedLayer.height,
+        },
+        [result],
+      ).catch(() => null);
+
+      const notes: string[] = [];
+      if (resizeFailed) {
+        notes.push(
+          "The result could not be resized to fit the layer, so it was added at its original size.",
+        );
+      }
+      if (!resizeFailed && stretch !== null && stretch > 0.02) {
+        notes.push(
+          `The result was resized to fit the layer and stretched by ${(
+            stretch * 100
+          ).toFixed(1)}%.`,
+        );
+      }
+      if (check && check.regions.length > 0) {
+        const count = check.regions.length;
+        notes.push(
+          `${count} ${
+            count === 1 ? "area differs" : "areas differ"
+          } from the original. An edit is expected to change some; compare the two layers.`,
+        );
+      }
+      setEditNote(notes.length > 0 ? notes.join(" ") : null);
+    } catch (editError) {
+      setError(errorMessage(editError));
+    } finally {
+      setPending(null);
+    }
+  }
+
   const statusText = pending ? PENDING_LABELS[pending] : "Ready";
   const saveWarning = !storageAvailable
     ? "Browser storage is not available, projects will not be saved."
@@ -928,6 +1060,10 @@ export function Editor() {
           onSvg={() => {
             setInspectorOpen(false);
             void handleSvg();
+          }}
+          onEdit={() => {
+            setInspectorOpen(false);
+            void handleEdit();
           }}
           onMaskEdit={() => {
             setInspectorOpen(false);
@@ -1147,6 +1283,16 @@ export function Editor() {
                 Mask edits only change the painted area.
               </p>
             </div>
+
+            <ReferencePanel
+              references={references}
+              onChange={setReferences}
+            />
+            {editNote ? (
+              <p role="status" className="text-meta leading-snug text-faint">
+                {editNote}
+              </p>
+            ) : null}
 
             <AnalysisPanel
               analysis={analysis}

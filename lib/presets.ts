@@ -1,4 +1,4 @@
-export type PresetOp = "layers" | "transparent" | "svg" | "mask";
+export type PresetOp = "layers" | "transparent" | "svg" | "mask" | "edit";
 
 export type Preset = {
   id: string;
@@ -51,6 +51,34 @@ export const BUILT_IN_PRESETS: Preset[] = [
     op: "svg",
     prompt: "Recreate this logo as clean layered vector shapes with named layers.",
   },
+  {
+    id: "builtin-edit-relight-left",
+    label: "Relight from the left",
+    op: "edit",
+    prompt:
+      "Relight the scene as if the main light comes from the left. Keep the subject, colours and details exactly as they are; only the lighting and shadows change.",
+  },
+  {
+    id: "builtin-edit-shadows",
+    label: "Add realistic shadows",
+    op: "edit",
+    prompt:
+      "Add realistic shadows that match the existing light direction, including soft contact shadows where objects meet surfaces. Do not move or redraw anything else.",
+  },
+  {
+    id: "builtin-edit-change-text",
+    label: "Change the text",
+    op: "edit",
+    prompt:
+      'Change the text on the sign to "NEW TEXT", keep the same lettering style and size.',
+  },
+  {
+    id: "builtin-edit-wrap-graphic",
+    label: "Wrap a graphic onto the surface",
+    op: "edit",
+    prompt:
+      "Print the graphic from Image 2 onto the main surface in Image 1 so it follows the folds, creases and lighting.",
+  },
 ];
 
 const STORAGE_KEY = "pentimento.presets.v1";
@@ -59,7 +87,13 @@ const MAX_LABEL_LENGTH = 40;
 const MAX_PROMPT_LENGTH = 4000;
 
 function isPresetOp(value: unknown): value is PresetOp {
-  return value === "layers" || value === "transparent" || value === "svg" || value === "mask";
+  return (
+    value === "layers" ||
+    value === "transparent" ||
+    value === "svg" ||
+    value === "mask" ||
+    value === "edit"
+  );
 }
 
 function isLayerCount(value: unknown): value is Preset["layerCount"] {

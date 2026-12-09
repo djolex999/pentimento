@@ -1,4 +1,5 @@
 import {
+  editPrompt,
   Nb3Error,
   type Nb3Image,
   type Nb3Request,
@@ -60,6 +61,19 @@ export function buildKieInput(req: Nb3Request, imageUrls: string[]): KieTaskBody
     };
   }
 
+  if (req.op === "edit") {
+    if (imageUrls.length === 0) throw new Nb3Error("edit requires an uploaded image", 502);
+    return {
+      model: "nano-banana-3",
+      input: {
+        prompt: editPrompt(req.prompt, imageUrls.length - 1),
+        image_input: imageUrls,
+        resolution,
+        aspect_ratio: req.aspectRatio ?? "auto",
+      },
+    };
+  }
+
   throw new Nb3Error(`Kie does not support op "${req.op}"`, 400);
 }
 
@@ -104,6 +118,17 @@ export function isHttpsUrl(url: string): boolean {
     return new URL(url).protocol === "https:";
   } catch {
     return false;
+  }
+}
+
+const KIE_MIMES = new Set(["image/png", "image/jpeg"]);
+
+export function assertKieMime(image: Nb3Image): void {
+  if (!KIE_MIMES.has(image.mime)) {
+    throw new Nb3Error(
+      `Kie only accepts image/png and image/jpeg, got ${image.mime}`,
+      400,
+    );
   }
 }
 
@@ -231,13 +256,20 @@ async function downloadImage(url: string): Promise<Nb3Image> {
 }
 
 export async function runKie(req: Nb3Request): Promise<Nb3Result> {
-  if (req.op !== "transparent" && req.op !== "layers") {
+  if (req.op !== "transparent" && req.op !== "layers" && req.op !== "edit") {
     throw new Nb3Error(`Kie does not support op "${req.op}"`, 400);
   }
 
   const key = apiKey();
   const imageUrls: string[] = [];
-  if (req.image) imageUrls.push(await uploadImage(req.image, key));
+  if (req.op === "edit") {
+    if (!req.image) throw new Nb3Error("edit requires image", 400);
+    const inputs = [req.image, ...(req.references ?? [])];
+    for (const input of inputs) assertKieMime(input);
+    for (const input of inputs) imageUrls.push(await uploadImage(input, key));
+  } else if (req.image) {
+    imageUrls.push(await uploadImage(req.image, key));
+  }
 
   const taskId = await createTask(buildKieInput(req, imageUrls), key);
   const record = await pollTask(taskId, key);
