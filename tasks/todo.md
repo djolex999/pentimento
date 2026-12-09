@@ -2,11 +2,11 @@
 
 ## Now
 
-- [ ] Commit and open a PR for `feat/edit-op` (phase D: Edit with prompt, server and UI, spec). Add the README feature line and file-table rows first.
+- [ ] Decide: docs-only PR for this handoff/todo refresh, or start phase E.
 
 ## Next
 
-- [ ] One real test on a real photo (logo on a crumpled surface) through the app, on Kie (about $0.02) and on Google (about $0.04 at 1K): does the wrap follow the folds, is the rest unchanged. The Gemini key must be supplied inline by the user.
+- [ ] Same Edit on Google (needs Gemini key inline from the user), on a camera photo, and the relight, shadows and change-text presets on a real photo.
 - [ ] Phase E (object segmentation, depth and normals maps) and phase F (upscale, 8K, wide aspect ratios), see the coverage table in `docs/specs/designer-workflow.md`.
 - [ ] Kie's docs list 8K; `lib/kie.ts` caps 8K to 4K. Revisit when 8K is added to the editor.
 - [ ] Spec for extracting a `core` package and a TypeScript MCP server (tools take file paths, progress for slow jobs, `PENTIMENTO_MAX_USD` spend cap).
@@ -20,7 +20,8 @@
 
 ## Done
 
-- [x] Phase D built and browser-tested on `feat/edit-op` (not pushed): `edit` op for Google and Kie, `lib/aspect.ts`, resize to layer size, reference images, Edit button, 4 presets, drift and stretch notes.
+- [x] Phase D merged (PR #10) and wrap test run on Kie 2026-12-09 (generated crumpled bag, logo as Image 2, about $0.04): wrap follows the folds, rest unchanged; outline slightly detached.
+- [x] Phase D contents: `edit` op for Google and Kie, `lib/aspect.ts`, resize to layer size, reference images, Edit button, 4 presets, drift and stretch notes.
 - [x] Cleanup: merged local and remote branches deleted, `.playwright-mcp/` ignored (PR #9).
 - [x] Phase C: saved projects (PR #8), reviewed twice and browser-tested.
 - [x] PR #7: Mermaid diagrams for "How it works".
