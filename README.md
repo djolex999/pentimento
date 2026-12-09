@@ -28,6 +28,7 @@ The layers come from a real Nano Banana 3 split of an AI-generated photo, replay
 - **Image check.** One cheap Gemini text call looks at the selected layer and lists what could go wrong in a split (a foreground object hiding part of a subject, glass, fine hair or fur). It suggests a layer plan and layer count, and rewrites your prompt in that style if you typed one. You apply either with one click.
 - **Split check.** After every split, the layers are stacked and compared with the original. If they differ a lot, the panel says "worth a look" and how many areas differ. It is a hint, not proof of damage.
 - **Cost display.** The status bar shows the tokens and estimated cost of the last run, and a total for the session.
+- **Presets.** A Presets menu above the prompt box fills in a ready-made prompt (product cut-out, text separation, subject and background, foreground occluder, remove an object, logo to SVG) and sets split parts and image size. It never runs anything; each preset is tagged with the tool it is meant for. You can save your own prompts as presets; they stay in your browser's local storage (up to 50).
 - **Export.** Download all layers as a zip (one numbered PNG per layer, plus a `manifest.json` with size, names and visibility), or the visible layers flattened into one transparent PNG.
 
 Image size can be set to 1K, 2K or 4K, and the model's thinking level to minimal, medium or high. Split always runs with high thinking.
@@ -97,6 +98,7 @@ Browser  --POST /api/analyze { image, prompt? }-->  lib/analyze.ts  -->  Gemini 
 | `app/api/analyze/route.ts`, `lib/analyze.ts` | Image check: structured analysis and prompt rewrite |
 | `lib/grid-diff.ts`, `lib/split-check.ts` | Compare split layers with the original on an 8x8 grid |
 | `lib/cost.ts` | Estimated cost from token usage |
+| `lib/presets.ts`, `components/PresetMenu.tsx` | Built-in and saved prompt presets |
 | `lib/zip.ts`, `lib/flatten.ts`, `components/ExportMenu.tsx` | Export: store-only zip writer, flattening, and the menu |
 | `lib/mask.ts` | Turns brush strokes into a strict black and white PNG at the layer's original size |
 | `components/` | Editor shell, tool rail, layer panel and canvas overlays |
@@ -124,6 +126,7 @@ node --experimental-strip-types scripts/grid-diff.check.mjs
 node --experimental-strip-types scripts/cost.check.mjs
 node --experimental-strip-types scripts/kie.check.mjs
 node --experimental-strip-types scripts/zip.check.mjs   # needs the unzip command
+node --experimental-strip-types scripts/presets.check.mjs
 ```
 
 Built with Next.js (App Router), React, TypeScript, Tailwind CSS and react-konva.
