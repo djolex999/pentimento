@@ -197,9 +197,12 @@ async function runWithProgress<T>(
     extra.signal.addEventListener("abort", abortListener, { once: true });
   });
 
+  const running = run();
+  // If the call is cancelled first, a later rejection must not crash the server.
+  running.catch(() => undefined);
   try {
     return await Promise.race([
-      run().then((value) => ({ status: "done" as const, value })),
+      running.then((value) => ({ status: "done" as const, value })),
       cancelled,
     ]);
   } finally {
@@ -233,25 +236,33 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
       options.outputDir ?? deps.defaultOutDir,
     );
     const estimate = estimateOpCostUsd(options.cost);
-    const allowed = deps.budget.check(estimate);
-    if (!allowed.ok) {
-      return errorResult(allowed.message);
+    // Reserve (not just check) so parallel calls cannot all pass the cap
+    // against the same headroom; the reservation is settled on every path.
+    const reservation = deps.budget.reserve(estimate);
+    if (!reservation.ok) {
+      return errorResult(reservation.message);
     }
 
-    const outcome = await runWithProgress(
-      () => deps.runner(options.request),
-      options.extra,
-      intervalMs,
-    );
+    let outcome: Awaited<ReturnType<typeof runWithProgress<Nb3Result>>>;
+    try {
+      outcome = await runWithProgress(
+        () => deps.runner(options.request),
+        options.extra,
+        intervalMs,
+      );
+    } catch (error) {
+      reservation.settle(0);
+      throw error;
+    }
 
     if (outcome.status === "cancelled") {
       // The provider call cannot be cancelled, so it may still be billed.
-      deps.budget.record(estimate);
+      reservation.settle(estimate);
       return errorResult(CANCELLED_MESSAGE);
     }
 
     const result = outcome.value;
-    const actualCost =
+    const reported =
       result.costUsd ??
       (result.usage
         ? estimateCostUsd({
@@ -260,7 +271,9 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
             thoughts: result.usage.thoughts,
           })
         : estimate);
-    deps.budget.record(actualCost);
+    const actualCost =
+      Number.isFinite(reported) && reported >= 0 ? reported : estimate;
+    reservation.settle(actualCost);
 
     const prepared = result.images.map((image) => {
       const bytes = Buffer.from(image.data, "base64");

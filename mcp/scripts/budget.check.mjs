@@ -178,4 +178,22 @@ const formatted = createBudget(1.0);
 formatted.record(0.12);
 assert.equal(formatBudget(formatted), "session ≈ $0.12 of $1.00");
 
+{
+  const b = createBudget(1.0);
+  const r1 = b.reserve(0.6);
+  assert.equal(r1.ok, true);
+  const r2 = b.reserve(0.6);
+  assert.equal(r2.ok, false, "a second reservation must see the first");
+  assert.match(r2.message, /spent or reserved/);
+  assert.equal(b.check(0.5).ok, false, "check must count reservations");
+  assert.ok(Math.abs(b.remaining() - 0.4) < 1e-12);
+  r1.settle(0.2);
+  r1.settle(0.2); // idempotent
+  assert.ok(Math.abs(b.spent() - 0.2) < 1e-12);
+  assert.ok(Math.abs(b.remaining() - 0.8) < 1e-12);
+  assert.equal(b.reserve(0.8).ok, true);
+  const r3 = createBudget(1.0).reserve(0.5);
+  assert.throws(() => r3.settle(Number.NaN), RangeError);
+}
+
 console.log("budget checks passed");

@@ -68,32 +68,62 @@ export type Budget = {
   remaining(): number;
   check(estimateUsd: number): { ok: true } | { ok: false; message: string };
   record(actualUsd: number): void;
+  // Atomically checks the cap and holds the estimate until settle() is called,
+  // so parallel calls cannot all pass the check against the same headroom.
+  reserve(
+    estimateUsd: number,
+  ):
+    | { ok: true; settle(actualUsd: number): void }
+    | { ok: false; message: string };
 };
 
 export function createBudget(capUsd: number): Budget {
   let spentUsd = 0;
+  let reservedUsd = 0;
+
+  function refusal(estimateUsd: number): string {
+    return (
+      `Refused: this call is estimated at ${formatUsd3(estimateUsd)}, ` +
+      `${formatUsd3(spentUsd + reservedUsd)} is already spent or reserved, and the session cap is ` +
+      `${formatUsd3(capUsd)}. Raise PENTIMENTO_MAX_USD and restart the server to allow it.`
+    );
+  }
+
+  function addSpent(actualUsd: number): void {
+    if (!Number.isFinite(actualUsd) || actualUsd < 0) {
+      throw new RangeError(
+        `recorded cost must be a finite non-negative number, got ${actualUsd}`,
+      );
+    }
+    spentUsd += actualUsd;
+  }
 
   return {
     cap: () => capUsd,
     spent: () => spentUsd,
-    remaining: () => capUsd - spentUsd,
+    remaining: () => capUsd - spentUsd - reservedUsd,
     check(estimateUsd) {
-      if (spentUsd + estimateUsd <= capUsd) return { ok: true };
-      return {
-        ok: false,
-        message:
-          `Refused: this call is estimated at ${formatUsd3(estimateUsd)}, ` +
-          `${formatUsd3(spentUsd)} is already spent, and the session cap is ` +
-          `${formatUsd3(capUsd)}. Raise PENTIMENTO_MAX_USD and restart the server to allow it.`,
-      };
+      if (spentUsd + reservedUsd + estimateUsd <= capUsd) return { ok: true };
+      return { ok: false, message: refusal(estimateUsd) };
     },
     record(actualUsd) {
-      if (!Number.isFinite(actualUsd) || actualUsd < 0) {
-        throw new RangeError(
-          `recorded cost must be a finite non-negative number, got ${actualUsd}`,
-        );
+      addSpent(actualUsd);
+    },
+    reserve(estimateUsd) {
+      if (spentUsd + reservedUsd + estimateUsd > capUsd) {
+        return { ok: false, message: refusal(estimateUsd) };
       }
-      spentUsd += actualUsd;
+      reservedUsd += estimateUsd;
+      let settled = false;
+      return {
+        ok: true,
+        settle(actualUsd) {
+          if (settled) return;
+          settled = true;
+          reservedUsd -= estimateUsd;
+          addSpent(actualUsd);
+        },
+      };
     },
   };
 }

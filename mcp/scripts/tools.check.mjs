@@ -686,6 +686,59 @@ try {
     assert.equal(harness.calls.length, 1);
   }
 
+  // --- parallel calls cannot overshoot the cap ------------------------------
+
+  {
+    const one = estimateOpCostUsd({
+      op: "transparent",
+      size: "2K",
+      inputImages: 0,
+      outputImages: 1,
+    });
+    // Room for exactly one call; three start together.
+    const harness = makeHarness({
+      cap: one * 1.5,
+      runner: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return { images: [RESULT], usage: null, costUsd: one };
+      },
+    });
+    const results = await Promise.all(
+      [1, 2, 3].map((n) =>
+        call(harness, "pentimento_transparent", {
+          prompt: `x${n}`,
+          outputDir: uniqueOut(`parallel-${n}`),
+        }),
+      ),
+    );
+    assert.equal(results.filter((r) => !r.isError).length, 1, "only one parallel call may run");
+    assert.equal(harness.calls.length, 1, "refused parallel calls must not reach the runner");
+    assert.ok(harness.budget.spent() <= one * 1.5);
+  }
+
+  // A failing runner releases its reservation without spending.
+  {
+    const one = estimateOpCostUsd({
+      op: "transparent",
+      size: "2K",
+      inputImages: 0,
+      outputImages: 1,
+    });
+    const harness = makeHarness({
+      cap: one * 1.5,
+      runner: async () => {
+        throw new Error("boom");
+      },
+    });
+    const first = await call(harness, "pentimento_transparent", {
+      prompt: "x",
+      outputDir: uniqueOut("release-1"),
+    });
+    assert.equal(first.isError, true);
+    assert.equal(harness.budget.spent(), 0);
+    assert.ok(harness.budget.remaining() > one, "reservation must be released after a failure");
+  }
+
   // --- stdout is the protocol ----------------------------------------------
 
   {
