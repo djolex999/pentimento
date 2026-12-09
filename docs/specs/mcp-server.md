@@ -58,6 +58,7 @@ Annotations: all tools are not read-only (they write files and spend money) and 
 ## Paths (`src/paths.ts`)
 
 - Input files: `.png`, `.jpg`, `.jpeg` only, at most 20 MB each, must exist. Resolved with `realpath`; must be inside an allowed root. Allowed roots: the working directory plus `PENTIMENTO_ALLOWED_DIRS` (path-delimited list). Anything else is refused with the offending path in the message.
+- Startup guard (server.ts): MCP clients often start a server with the working directory set to `/` or the user's home folder, which would make "the working directory" an allowed root that covers everything. If the working directory is the filesystem root or the home directory and `PENTIMENTO_ALLOWED_DIRS` is not set, refuse to start with a message telling the user to set `PENTIMENTO_ALLOWED_DIRS`. (Found in the step 2a review.)
 - Output: `outputDir` argument or `PENTIMENTO_OUT_DIR` or `./pentimento-out`; created if missing; must be inside an allowed root; files are named `<input-stem>-<op>-<n>.png` and NEVER overwrite (append a counter).
 
 ## Slow calls
