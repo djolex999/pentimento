@@ -54,7 +54,7 @@ export const BUILT_IN_PRESETS: Preset[] = [
 ];
 
 const STORAGE_KEY = "pentimento.presets.v1";
-const MAX_USER_PRESETS = 50;
+export const MAX_USER_PRESETS = 50;
 const MAX_LABEL_LENGTH = 40;
 const MAX_PROMPT_LENGTH = 4000;
 

@@ -10,6 +10,7 @@ import {
 import { ChevronDownIcon, TrashIcon } from "@/components/icons";
 import {
   BUILT_IN_PRESETS,
+  MAX_USER_PRESETS,
   loadUserPresets,
   saveUserPresets,
   type Preset,
@@ -163,6 +164,10 @@ export function PresetMenu({
 
   function handleSave(event: ReactSubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (userPresets.length >= MAX_USER_PRESETS) {
+      onError("You can keep up to 50 presets. Delete one to save another.");
+      return;
+    }
     const nextLabel = label.trim();
     const nextPrompt = prompt.trim();
     if (!nextLabel || !nextPrompt) return;

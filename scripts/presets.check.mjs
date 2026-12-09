@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import {
   BUILT_IN_PRESETS,
+  MAX_USER_PRESETS,
   parseUserPresets,
   serializeUserPresets,
 } from "../lib/presets.ts";
 
+assert.equal(MAX_USER_PRESETS, 50);
 assert.equal(BUILT_IN_PRESETS.length, 6);
 assert.equal(
   new Set(BUILT_IN_PRESETS.map((preset) => preset.id)).size,
@@ -55,6 +57,6 @@ const many = Array.from({ length: 60 }, (_, index) => ({
   op: "mask",
   prompt: "Remove the object.",
 }));
-assert.equal(parseUserPresets(JSON.stringify(many)).length, 50);
+assert.equal(parseUserPresets(JSON.stringify(many)).length, MAX_USER_PRESETS);
 
 console.log("presets checks passed");
