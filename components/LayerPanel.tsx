@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { checkerboardStyle } from "@/components/checkerboard";
 import {
   ChevronDownIcon,
   ChevronUpIcon,
@@ -30,13 +31,7 @@ type LayerPanelProps = {
   pendingCount?: number;
 };
 
-const THUMB_CHECKER: CSSProperties = {
-  backgroundColor: "#f4f5f7",
-  backgroundImage:
-    "linear-gradient(45deg, #d8dadf 25%, transparent 25%), linear-gradient(-45deg, #d8dadf 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #d8dadf 75%), linear-gradient(-45deg, transparent 75%, #d8dadf 75%)",
-  backgroundSize: "8px 8px",
-  backgroundPosition: "0 0, 0 4px, 4px -4px, -4px 0",
-};
+const THUMB_CHECKER: CSSProperties = checkerboardStyle(8);
 
 function thumbnailStyle(layer: LayerItem): CSSProperties {
   return {
@@ -70,7 +65,7 @@ export function LayerPanel({
     >
       <div className="flex h-10 shrink-0 items-center justify-between px-3">
         <h2 className="text-xs font-semibold text-ink">Layers</h2>
-        <span className="rounded-md bg-raised px-1.5 py-0.5 text-[11px] font-medium text-dim">
+        <span className="rounded-md bg-raised px-1.5 py-0.5 text-meta font-medium text-dim">
           {layers.length}
         </span>
       </div>
@@ -130,10 +125,10 @@ export function LayerPanel({
                   <span
                     className={`min-w-0 flex-1 ${layer.visible ? "" : "opacity-50"}`}
                   >
-                    <span className="block truncate text-[13px] font-medium text-ink">
+                    <span className="block truncate text-ui font-medium text-ink">
                       {layer.name}
                     </span>
-                    <span className="block text-[11px] text-faint">
+                    <span className="block text-meta text-faint">
                       {layer.width} × {layer.height}
                     </span>
                   </span>

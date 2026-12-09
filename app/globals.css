@@ -21,6 +21,15 @@
   --color-sepia: #c8a977;
   --color-danger: #ff7a89;
   --font-sans: var(--font-ui);
+  --text-ui: 13px;
+  --text-meta: 11px;
+  --text-micro: 10px;
+}
+
+/* Transparency checkerboard (see components/checkerboard.ts). */
+:root {
+  --checker-light: #f4f5f7;
+  --checker-dark: #d8dadf;
 }
 
 html,

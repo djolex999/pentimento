@@ -50,7 +50,7 @@ function RailButton({
       aria-pressed={toggle ? active : undefined}
       aria-busy={loading || undefined}
       aria-keyshortcuts={shortcut}
-      className={`flex w-16 flex-col items-center gap-1 rounded-lg px-0.5 py-2 text-[10px] font-medium leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent ${tone}`}
+      className={`flex w-16 flex-col items-center gap-1 rounded-lg px-0.5 py-2 text-micro font-medium leading-none transition-colors disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent ${tone}`}
     >
       {loading ? <SpinnerIcon /> : <Icon />}
       <span className="whitespace-nowrap">{label}</span>
