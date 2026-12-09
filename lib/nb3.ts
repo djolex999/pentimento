@@ -24,7 +24,7 @@ export type Nb3Usage = {
   total: number;
 };
 
-export type Nb3Result = { images: Nb3Image[]; usage: Nb3Usage | null };
+export type Nb3Result = { images: Nb3Image[]; usage: Nb3Usage | null; costUsd?: number };
 
 type ContentBlock = { type: string; data?: string; mime_type?: string };
 type Step = { type: string; content?: ContentBlock[] };

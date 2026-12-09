@@ -9,7 +9,11 @@ export type Nb3Usage = {
   total: number;
 };
 
-export type Nb3Response = { images: Nb3Image[]; usage: Nb3Usage | null };
+export type Nb3Response = {
+  images: Nb3Image[];
+  usage: Nb3Usage | null;
+  costUsd: number | null;
+};
 
 export type Nb3ImageSize = "1K" | "2K" | "4K" | "8K";
 
@@ -62,6 +66,10 @@ function toUsage(value: unknown): Nb3Usage | null {
     return null;
   }
   return { input, output, thoughts, total };
+}
+
+function toCost(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 function errorText(payload: unknown): string | null {
@@ -132,5 +140,9 @@ export async function requestNb3(body: Nb3Request): Promise<Nb3Response> {
     }
     images.push(image);
   }
-  return { images, usage: toUsage(payload.usage) };
+  return {
+    images,
+    usage: toUsage(payload.usage),
+    costUsd: toCost(payload.costUsd),
+  };
 }

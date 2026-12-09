@@ -237,6 +237,7 @@ export function Editor() {
   const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
   const [pending, setPending] = useState<BusyAction | null>(null);
   const [lastUsage, setLastUsage] = useState<Nb3Usage | null>(null);
+  const [lastCostUsd, setLastCostUsd] = useState<number | null>(null);
   const [sessionCostUsd, setSessionCostUsd] = useState(0);
   const [analysis, setAnalysis] = useState<Analysis | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
@@ -363,8 +364,11 @@ export function Editor() {
   async function requestWithUsage(body: Nb3Request): Promise<Nb3Image[]> {
     const response = await requestNb3(body);
     setLastUsage(response.usage);
-    if (response.usage) {
-      const cost = estimateCostUsd(response.usage);
+    const cost =
+      response.costUsd ??
+      (response.usage ? estimateCostUsd(response.usage) : null);
+    setLastCostUsd(cost);
+    if (cost !== null) {
       setSessionCostUsd((total) => total + cost);
     }
     return response.images;
@@ -1124,9 +1128,13 @@ export function Editor() {
             Last run {lastUsage.total.toLocaleString()} tokens · ≈
             {formatUsd(estimateCostUsd(lastUsage))}
           </span>
+        ) : lastCostUsd !== null ? (
+          <span title="Kie bills in credits; 1 credit = $0.005.">
+            Last run ≈{formatUsd(lastCostUsd)}
+          </span>
         ) : null}
         {sessionCostUsd > 0 ? (
-          <span title="Estimated from published token rates; check Google's billing page for the real figure.">
+          <span title="Estimated from provider usage: Gemini token rates or Kie credits (1 credit = $0.005).">
             Session ≈{formatUsd(sessionCostUsd)}
           </span>
         ) : null}
