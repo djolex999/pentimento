@@ -26,7 +26,7 @@ function checkMessage(check: SplitCheck): string {
   if (check.regions.length === 0) {
     return "The layers differ from the original. Worth a look.";
   }
-  return `The layers differ from the original in ${check.regions.length} areas. Worth a look.`;
+  return `The layers differ from the original in ${check.regions.length} ${check.regions.length === 1 ? "area" : "areas"}. Worth a look.`;
 }
 
 export function AnalysisPanel({

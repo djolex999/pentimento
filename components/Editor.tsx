@@ -18,6 +18,7 @@ import {
   Line,
   Stage,
 } from "react-konva";
+import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { BusyOverlay } from "@/components/BusyOverlay";
 import {
   AlertIcon,
@@ -29,6 +30,9 @@ import {
 import { checkerboardStyle } from "@/components/checkerboard";
 import { LayerPanel, type LayerItem } from "@/components/LayerPanel";
 import { Segmented } from "@/components/Segmented";
+import type { Analysis } from "@/lib/analyze";
+import { requestAnalysis } from "@/lib/analyze-client";
+import { checkSplit, type SplitCheck } from "@/lib/split-check";
 import { ToolRail } from "@/components/ToolRail";
 import {
   requestNb3,
@@ -232,6 +236,10 @@ export function Editor() {
   const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
   const [pending, setPending] = useState<BusyAction | null>(null);
   const [lastUsage, setLastUsage] = useState<Nb3Usage | null>(null);
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [splitCheck, setSplitCheck] = useState<SplitCheck | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [svgDownload, setSvgDownload] = useState<Nb3Image | null>(null);
 
@@ -354,6 +362,25 @@ export function Editor() {
     const response = await requestNb3(body);
     setLastUsage(response.usage);
     return response.images;
+  }
+
+  async function handleAnalyze() {
+    const target = selectedLayer ?? layers[0];
+    if (!target || analyzing) return;
+    setAnalyzing(true);
+    setAnalysisError(null);
+    try {
+      const response = await requestAnalysis(
+        toApiImage(target),
+        prompt.trim() || undefined,
+      );
+      setAnalysis(response.analysis);
+      setLastUsage(response.usage);
+    } catch (analyzeError) {
+      setAnalysisError(errorMessage(analyzeError));
+    } finally {
+      setAnalyzing(false);
+    }
   }
 
   async function addImagesAsLayers(images: Nb3Image[], baseName: string) {
@@ -536,6 +563,7 @@ export function Editor() {
 
     setError(null);
     setSvgDownload(null);
+    setSplitCheck(null);
     setPending("layers");
 
     try {
@@ -548,6 +576,18 @@ export function Editor() {
         thinking,
       });
       await addImagesAsLayers(images, "Split layer");
+      // The check is advisory: if it cannot run, the split still stands.
+      setSplitCheck(
+        await checkSplit(
+          {
+            mime: selectedLayer.mime,
+            data: selectedLayer.data,
+            width: selectedLayer.width,
+            height: selectedLayer.height,
+          },
+          images,
+        ).catch(() => null),
+      );
     } catch (generateError) {
       setError(errorMessage(generateError));
     } finally {
@@ -975,6 +1015,21 @@ export function Editor() {
                 Mask edits only change the painted area.
               </p>
             </div>
+
+            <AnalysisPanel
+              analysis={analysis}
+              loading={analyzing}
+              error={analysisError}
+              hasImage={layers.length > 0}
+              hasPrompt={prompt.trim().length > 0}
+              check={splitCheck}
+              onAnalyze={handleAnalyze}
+              onUsePlan={(plan, count) => {
+                setPrompt(plan);
+                setLayerCount(count);
+              }}
+              onUseEnhanced={setPrompt}
+            />
 
             <Segmented
               legend="Image size"
