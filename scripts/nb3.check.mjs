@@ -33,6 +33,7 @@ const {
   DEPTH_PROMPT,
   NORMALS_PROMPT,
   MAX_CUTOUT_OBJECTS,
+  MAX_UPSCALE_IMAGES,
 } = await import(NB3_URL);
 
 const image = { mime: "image/png", data: "abc" };
@@ -158,6 +159,87 @@ assert.equal("background" in normals.response_format, false);
 assert.throws(
   () => buildBody({ op: "normals" }),
   /normals requires image/,
+);
+
+// upscale: one image, 2K by default, and nothing else in the body.
+const upscaleOne = buildBody({
+  op: "upscale",
+  prompt: "this prompt must be ignored",
+  images: [image],
+  aspectRatio: "16:9",
+});
+assert.equal(upscaleOne.model, "gemini-nano-banana-3");
+assert.deepEqual(upscaleOne.input, [imageBlock]);
+assert.deepEqual(upscaleOne.generation_config, {
+  image_config: { task: "upscale" },
+});
+assert.deepEqual(upscaleOne.response_format, {
+  type: "image",
+  image_size: "2K",
+  mime_type: "image/png",
+});
+assert.equal(upscaleOne.input.every((block) => block.type === "image"), true);
+const upscaleJson = JSON.stringify(upscaleOne);
+assert.equal(upscaleJson.includes("thinking_level"), false);
+assert.equal(upscaleJson.includes("aspect_ratio"), false);
+assert.equal(upscaleJson.includes('"text"'), false);
+
+// upscale: input images keep their order and are the only input blocks.
+const image2 = { mime: "image/jpeg", data: "def" };
+const image3 = { mime: "image/webp", data: "ghi" };
+const upscaleThree = buildBody({
+  op: "upscale",
+  prompt: "",
+  images: [image, image2, image3],
+});
+assert.deepEqual(upscaleThree.input, [
+  { type: "image", mime_type: "image/png", data: "abc" },
+  { type: "image", mime_type: "image/jpeg", data: "def" },
+  { type: "image", mime_type: "image/webp", data: "ghi" },
+]);
+
+// upscale: 4K is accepted.
+const upscale4K = buildBody({
+  op: "upscale",
+  prompt: "",
+  images: [image],
+  imageSize: "4K",
+});
+assert.deepEqual(upscale4K.response_format, {
+  type: "image",
+  image_size: "4K",
+  mime_type: "image/png",
+});
+
+// upscale: 1K is not supported by the upscale task.
+assert.throws(
+  () =>
+    buildBody({
+      op: "upscale",
+      prompt: "",
+      images: [image],
+      imageSize: "1K",
+    }),
+  /upscale supports 2K or 4K/,
+);
+
+// upscale: at least one image and at most MAX_UPSCALE_IMAGES.
+assert.throws(
+  () => buildBody({ op: "upscale", prompt: "", images: [] }),
+  /upscale requires at least one image/,
+);
+assert.throws(
+  () => buildBody({ op: "upscale", prompt: "" }),
+  /upscale requires at least one image/,
+);
+assert.throws(
+  () =>
+    buildBody({
+      op: "upscale",
+      prompt: "",
+      images: Array(MAX_UPSCALE_IMAGES + 1).fill(image),
+    }),
+  new RegExp(`at most ${MAX_UPSCALE_IMAGES} images`),
 );
 
 console.log("nb3 checks passed");

@@ -8,6 +8,7 @@ Real-photo wrap test done 2026-12-09 on Kie (script `/private/tmp/claude-501/s/4
 
 ## In flight
 
+- Phase F (Upscale) is built on branch `feat/upscale`: server op `upscale` (lib/nb3.ts, Google only, 1 to 14 images, 2K or 4K, no text/aspect/thinking), `estimateUpscaleCostUsd` in lib/cost.ts, `components/UpscalePanel.tsx` and `handleUpscale` in Editor.tsx. Mock-tested in the browser; NEVER run against Google. Unknown: whether upscaling keeps the alpha channel of cut-out layers (the docs do not say). Wide ratios (1:4 etc.) were already in lib/aspect.ts from phase D.
 - Phase E: server ops `cutout`/`depth`/`normals` (lib/nb3.ts, Google only, `scripts/nb3.check.mjs`) and UI (Cut out rail button, `components/MapsPanel.tsx`). Mock-tested in the browser; NEVER run against Google (key not on disk): the cut-out prompt wording follows the docs' multi-object example, depth and normals prompts are the docs' exact text. Maps are colour pictures, not decoded. Instance segmentation not built.
 - Checks that use type stripping (`scripts/kie.check.mjs`, `nb3.check.mjs`) fail on the default Node 26; run them with Node 22: `~/.nvm/versions/node/v22.23.4/bin/node --experimental-strip-types --no-warnings scripts/<name>.check.mjs`.
 - Nothing running. Open PR: #11 (`feat/cutout-maps`, phase E).
@@ -20,8 +21,8 @@ Real-photo wrap test done 2026-12-09 on Kie (script `/private/tmp/claude-501/s/4
 
 ## Next session: start here
 
-1. After the phase E PR is merged: one real Google call per new op to confirm the request shape (user supplies the key inline), then phase F (upscale to 2K and 4K, wide ratios; 8K is not wanted) from `docs/specs/designer-workflow.md`.
+1. After the phase E PR is merged: one real Google call per new op to confirm the request shape (user supplies the key inline), then decide what is next (MCP server and `core` package spec, or polish).
 2. Untested: the same edit on Google, a camera photo, the relight/shadows/change-text presets, resize-failure fallback, reference removal, two tabs.
-3. Also open: `core` package plus TypeScript MCP server spec; phase F (upscale to 2K and 4K, wide ratios); LinkedIn post (final text only in an earlier conversation).
+3. Also open: `core` package plus TypeScript MCP server spec; LinkedIn post (final text only in an earlier conversation).
 
 dsworker lessons: put failure-path behaviour in the spec explicitly (every task but the pure-server one needed a fix round); check where a named thing really lives (tool rail is `components/ToolRail.tsx`); run fix rounds from the previous worktree (they land in `.worktrees/.worktrees/<name>`); fix a one-condition slip by hand.

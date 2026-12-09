@@ -10,12 +10,14 @@ export type Nb3Op =
   | "edit"
   | "cutout"
   | "depth"
-  | "normals";
+  | "normals"
+  | "upscale";
 
 export type Nb3Image = { mime: string; data: string };
 
 export const MAX_EDIT_REFERENCES = 6;
 export const MAX_CUTOUT_OBJECTS = 6;
+export const MAX_UPSCALE_IMAGES = 14;
 
 export const DEPTH_PROMPT =
   "Produce a metric depth map of this image using a continuous rainbow gradient: " +
@@ -43,6 +45,7 @@ export type Nb3Request = {
   image?: Nb3Image; // base image (layers, mask, edit)
   mask?: Nb3Image; // binary PNG, white = editable (mask)
   references?: Nb3Image[]; // reference images (edit)
+  images?: Nb3Image[]; // inputs to upscale (1 to MAX_UPSCALE_IMAGES)
   layerCount?: number; // 3-6 (layers)
   aspectRatio?: string;
   imageSize?: "1K" | "2K" | "4K" | "8K";
@@ -258,6 +261,31 @@ export function buildBody(req: Nb3Request): Record<string, unknown> {
           mime_type: "image/png",
           image_size: size,
           ...(req.aspectRatio ? { aspect_ratio: req.aspectRatio } : {}),
+        },
+      };
+    }
+    case "upscale": {
+      const images = req.images ?? [];
+      if (images.length === 0) {
+        throw new Nb3Error("upscale requires at least one image", 400);
+      }
+      if (images.length > MAX_UPSCALE_IMAGES) {
+        throw new Nb3Error(
+          `upscale supports at most ${MAX_UPSCALE_IMAGES} images`,
+          400,
+        );
+      }
+      if (size !== "2K" && size !== "4K") {
+        throw new Nb3Error("upscale supports 2K or 4K", 400);
+      }
+      return {
+        model: MODEL,
+        input: images.map((img) => imageBlock(img)),
+        generation_config: { image_config: { task: "upscale" } },
+        response_format: {
+          type: "image",
+          image_size: size,
+          mime_type: "image/png",
         },
       };
     }

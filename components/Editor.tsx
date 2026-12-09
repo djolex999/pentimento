@@ -50,6 +50,12 @@ import { checkSplit, type SplitCheck } from "@/lib/split-check";
 import { useProjects } from "@/lib/use-projects";
 import { ToolRail } from "@/components/ToolRail";
 import {
+  MAX_UPSCALE_LAYERS,
+  UpscalePanel,
+  type UpscaleScope,
+  type UpscaleSize,
+} from "@/components/UpscalePanel";
+import {
   requestNb3,
   type Nb3Image,
   type Nb3Request,
@@ -93,7 +99,8 @@ type BusyAction =
   | "edit"
   | "cutout"
   | "depth"
-  | "normals";
+  | "normals"
+  | "upscale";
 
 const PENDING_LABELS: Record<BusyAction, string> = {
   upload: "Loading image…",
@@ -105,6 +112,7 @@ const PENDING_LABELS: Record<BusyAction, string> = {
   cutout: "Cutting out the objects…",
   depth: "Building the depth map…",
   normals: "Building the normals map…",
+  upscale: "Upscaling… 4K can take a few minutes.",
 };
 
 type Placement = {
@@ -279,6 +287,9 @@ export function Editor() {
   const [prompt, setPrompt] = useState("");
   const [layerCount, setLayerCount] = useState(4);
   const [imageSize, setImageSize] = useState<Nb3ImageSize>("2K");
+  const [upscaleSize, setUpscaleSize] = useState<UpscaleSize>("2K");
+  const [upscaleScope, setUpscaleScope] =
+    useState<UpscaleScope>("selected");
   const [thinking, setThinking] = useState<Nb3Thinking>("medium");
   const [maskMode, setMaskMode] = useState(false);
   const [strokes, setStrokes] = useState<MaskStroke[]>([]);
@@ -297,6 +308,7 @@ export function Editor() {
   const [editNote, setEditNote] = useState<string | null>(null);
   const [cutoutNote, setCutoutNote] = useState<string | null>(null);
   const [mapNote, setMapNote] = useState<string | null>(null);
+  const [upscaleNote, setUpscaleNote] = useState<string | null>(null);
 
   const stageRef = useRef<Konva.Stage | null>(null);
   const drawingRef = useRef(false);
@@ -329,6 +341,7 @@ export function Editor() {
     setEditNote(null);
     setCutoutNote(null);
     setMapNote(null);
+    setUpscaleNote(null);
     setStrokes([]);
     setMaskMode(false);
     setError(null);
@@ -530,6 +543,7 @@ export function Editor() {
     baseName: string,
     names?: string[],
     keepSelection = false,
+    hideIds?: string[],
   ) {
     const created: LayerItem[] = [];
     const offset = layers.length;
@@ -558,7 +572,15 @@ export function Editor() {
       });
     }
 
-    setLayers((current) => [...current, ...created]);
+    const hide = hideIds && hideIds.length > 0 ? new Set(hideIds) : null;
+    setLayers((current) => [
+      ...(hide
+        ? current.map((layer) =>
+            hide.has(layer.id) ? { ...layer, visible: false } : layer,
+          )
+        : current),
+      ...created,
+    ]);
     if (!keepSelection) {
       const last = created[created.length - 1];
       if (last) setSelectedId(last.id);
@@ -1160,6 +1182,68 @@ export function Editor() {
     }
   }
 
+  async function handleUpscale() {
+    if (busy) return;
+    if (!selectedLayer) {
+      setError("Select a layer to upscale.");
+      return;
+    }
+
+    const targets =
+      upscaleScope === "selected" ? [selectedLayer] : visibleLayers;
+    if (targets.length === 0) {
+      setError("Show at least one layer to upscale.");
+      return;
+    }
+    if (targets.length > MAX_UPSCALE_LAYERS) {
+      setError(
+        `Upscale supports up to ${MAX_UPSCALE_LAYERS} layers at a time.`,
+      );
+      return;
+    }
+
+    setError(null);
+    setSvgDownload(null);
+    setUpscaleNote(null);
+    setPending("upscale");
+
+    try {
+      const images = await requestWithUsage({
+        op: "upscale",
+        images: targets.map(toApiImage),
+        imageSize: upscaleSize,
+      });
+
+      if (images.length === 0) {
+        setError("The server returned no usable image.");
+        return;
+      }
+
+      const sameCount = images.length === targets.length;
+      const names = sameCount
+        ? targets.map((layer) => `${layer.name} ${upscaleSize}`)
+        : images.map((_, index) => `Upscaled ${index + 1}`);
+
+      await addImagesAsLayers(
+        images,
+        "Upscaled",
+        names,
+        false,
+        sameCount ? targets.map((layer) => layer.id) : undefined,
+      );
+
+      if (!sameCount) {
+        setUpscaleNote(
+          `Asked for ${targets.length} upscaled layers, got ${images.length}. Check the layers.`,
+        );
+      }
+    } catch (upscaleError) {
+      setError(errorMessage(upscaleError));
+    } finally {
+      setPending(null);
+    }
+  }
+
   const statusText = pending ? PENDING_LABELS[pending] : "Ready";
   const saveWarning = !storageAvailable
     ? "Browser storage is not available, projects will not be saved."
@@ -1537,6 +1621,22 @@ export function Editor() {
             {mapNote ? (
               <p role="status" className="text-meta leading-snug text-faint">
                 {mapNote}
+              </p>
+            ) : null}
+
+            <UpscalePanel
+              size={upscaleSize}
+              onSizeChange={setUpscaleSize}
+              scope={upscaleScope}
+              onScopeChange={setUpscaleScope}
+              visibleCount={visibleLayers.length}
+              disabled={busy || maskMode || !selectedLayer}
+              loading={pending === "upscale"}
+              onUpscale={() => void handleUpscale()}
+            />
+            {upscaleNote ? (
+              <p role="status" className="text-meta leading-snug text-faint">
+                {upscaleNote}
               </p>
             ) : null}
 
