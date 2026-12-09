@@ -19,6 +19,7 @@ export type PathGuard = {
     stem: string,
     op: string,
     bytes: Uint8Array,
+    ext?: string,
   ): Promise<string>;
 };
 
@@ -153,12 +154,14 @@ export function createPathGuard(options: {
     stem: string,
     op: string,
     bytes: Uint8Array,
+    ext = "png",
   ): Promise<string> {
     const realDir = await resolveOutputDir(dir);
     const base = `${sanitizePart(stem)}-${sanitizePart(op)}`;
+    const extension = sanitizePart(ext);
 
     for (let n = 1; ; n += 1) {
-      const filePath = path.join(realDir, `${base}-${n}.png`);
+      const filePath = path.join(realDir, `${base}-${n}.${extension}`);
       const handle = await openNew(filePath);
       if (!handle) continue;
       try {

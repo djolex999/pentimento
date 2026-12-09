@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "check": "npm run build && node scripts/budget.check.mjs && node scripts/paths.check.mjs"
+    "check": "npm run build && node scripts/budget.check.mjs && node scripts/paths.check.mjs && node scripts/tools.check.mjs && node scripts/roundtrip.check.mjs && node scripts/startup.check.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

@@ -1,0 +1,627 @@
+import path from "node:path";
+import { z } from "zod";
+import type { ServerNotification } from "@modelcontextprotocol/sdk/types.js";
+import {
+  SUPPORTED_ASPECT_RATIOS,
+  nearestAspectRatio,
+} from "../../lib/aspect";
+import { estimateCostUsd, formatUsd } from "../../lib/cost";
+import { imageSize as readImageSize } from "../../lib/image-size";
+import type { Nb3Image, Nb3Request, Nb3Result } from "../../lib/nb3";
+import { parseNb3Request } from "../../lib/nb3-validate";
+import { estimateOpCostUsd, formatBudget, type Budget } from "./budget";
+import type { PathGuard } from "./paths";
+
+export type Runner = (req: Nb3Request) => Promise<Nb3Result>;
+
+export type ToolDeps = {
+  runner: Runner;
+  budget: Budget;
+  guard: PathGuard;
+  defaultOutDir: string;
+  progressIntervalMs?: number;
+};
+
+export type ToolAnnotations = {
+  readOnlyHint: boolean;
+  destructiveHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
+};
+
+export type ToolResult = {
+  content: { type: "text"; text: string }[];
+  isError?: boolean;
+};
+
+export type ToolExtra = {
+  signal: AbortSignal;
+  _meta?: { progressToken?: string | number };
+  sendNotification: (notification: ServerNotification) => Promise<void>;
+};
+
+export type ToolDefinition = {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: z.ZodType<unknown>;
+  annotations: ToolAnnotations;
+  handler: (args: unknown, extra: ToolExtra) => Promise<ToolResult>;
+};
+
+type CostOp =
+  | "layers"
+  | "transparent"
+  | "edit"
+  | "mask"
+  | "cutout"
+  | "depth"
+  | "normals"
+  | "upscale";
+
+type CostSize = "1K" | "2K" | "4K";
+
+type LoadedImage = {
+  image: Nb3Image;
+  width: number;
+  height: number;
+  type: "png" | "jpeg";
+};
+
+const CANCELLED_MESSAGE =
+  "Cancelled. The provider call may still be billed; the estimate was counted.";
+
+const PROVIDER_COST_NOTE =
+  "Spends money on the image provider; the estimate is checked against the session cap first.";
+
+// New files only: no tool overwrites or deletes anything, but each call costs
+// money and reaches an external service, so none of them are read-only or
+// idempotent.
+const TOOL_ANNOTATIONS: ToolAnnotations = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true,
+};
+
+const sizeSchema = z.enum(["1K", "2K", "4K"]).default("2K");
+const upscaleSizeSchema = z.enum(["2K", "4K"]).default("2K");
+const aspectRatioSchema = z.string().refine(
+  (value) => SUPPORTED_ASPECT_RATIOS.includes(value),
+  { message: `aspectRatio must be one of: ${SUPPORTED_ASPECT_RATIOS.join(", ")}` },
+);
+
+function errorResult(text: string): ToolResult {
+  return { isError: true, content: [{ type: "text", text }] };
+}
+
+function textResult(text: string): ToolResult {
+  return { content: [{ type: "text", text }] };
+}
+
+function stemOf(filePath: string): string {
+  return path.basename(filePath, path.extname(filePath));
+}
+
+function outputExtension(mime: string): string {
+  const base = mime.split(";")[0].trim().toLowerCase();
+  if (base === "image/png") return "png";
+  if (base === "image/jpeg" || base === "image/jpg") return "jpg";
+  throw new Error(`The model returned an unsupported image type: ${mime}`);
+}
+
+async function loadImage(guard: PathGuard, filePath: string): Promise<LoadedImage> {
+  const { bytes } = await guard.assertInputFile(filePath);
+  const size = readImageSize(bytes);
+  return {
+    image: {
+      mime: size.type === "png" ? "image/png" : "image/jpeg",
+      data: bytes.toString("base64"),
+    },
+    width: size.width,
+    height: size.height,
+    type: size.type,
+  };
+}
+
+function defineTool<TArgs>(definition: {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: z.ZodType<TArgs>;
+  handler: (args: TArgs, extra: ToolExtra) => Promise<ToolResult>;
+}): ToolDefinition {
+  return {
+    name: definition.name,
+    title: definition.title,
+    description: definition.description,
+    inputSchema: definition.inputSchema,
+    annotations: TOOL_ANNOTATIONS,
+    handler: async (rawArgs, extra) => {
+      try {
+        // The SDK validates first; parsing again only gives the handler a typed
+        // value and keeps direct calls (the checks) subject to the same schema.
+        const args = definition.inputSchema.parse(rawArgs);
+        return await definition.handler(args, extra);
+      } catch (error) {
+        return errorResult(
+          error instanceof Error ? error.message : "Unexpected error",
+        );
+      }
+    },
+  };
+}
+
+type RunOutcome<T> =
+  | { status: "done"; value: T }
+  | { status: "cancelled" };
+
+async function runWithProgress<T>(
+  run: () => Promise<T>,
+  extra: ToolExtra,
+  intervalMs: number,
+): Promise<RunOutcome<T>> {
+  const token = extra._meta?.progressToken;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let lastProgress = 0;
+
+  if (token !== undefined) {
+    const startedAt = Date.now();
+    timer = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+      // Elapsed whole seconds, forced to increase so clients never see a
+      // repeated progress value on a fast timer.
+      const progress = Math.max(elapsed, lastProgress + 1);
+      lastProgress = progress;
+      const notification = {
+        method: "notifications/progress" as const,
+        params: {
+          progressToken: token,
+          progress,
+          message: `Waiting for the model… ${progress}s`,
+        },
+      };
+      void extra.sendNotification(notification).catch(() => {
+        // A dropped progress notification must never fail the paid call.
+      });
+    }, intervalMs);
+  }
+
+  let abortListener: (() => void) | undefined;
+  const cancelled = new Promise<{ status: "cancelled" }>((resolve) => {
+    if (extra.signal.aborted) {
+      resolve({ status: "cancelled" });
+      return;
+    }
+    abortListener = () => resolve({ status: "cancelled" });
+    extra.signal.addEventListener("abort", abortListener, { once: true });
+  });
+
+  try {
+    return await Promise.race([
+      run().then((value) => ({ status: "done" as const, value })),
+      cancelled,
+    ]);
+  } finally {
+    if (timer !== undefined) clearInterval(timer);
+    if (abortListener !== undefined) {
+      extra.signal.removeEventListener("abort", abortListener);
+    }
+  }
+}
+
+export function createTools(deps: ToolDeps): ToolDefinition[] {
+  const intervalMs = deps.progressIntervalMs ?? 5000;
+
+  async function execute(options: {
+    request: Nb3Request;
+    extra: ToolExtra;
+    outputDir?: string;
+    stems: string[];
+    expectedCount?: number;
+    cost: {
+      op: CostOp;
+      size: CostSize;
+      inputImages: number;
+      outputImages: number;
+    };
+    editNote?: { ratio: string; stretch: number };
+  }): Promise<ToolResult> {
+    const estimate = estimateOpCostUsd(options.cost);
+    const allowed = deps.budget.check(estimate);
+    if (!allowed.ok) {
+      return errorResult(allowed.message);
+    }
+
+    const outcome = await runWithProgress(
+      () => deps.runner(options.request),
+      options.extra,
+      intervalMs,
+    );
+
+    if (outcome.status === "cancelled") {
+      // The provider call cannot be cancelled, so it may still be billed.
+      deps.budget.record(estimate);
+      return errorResult(CANCELLED_MESSAGE);
+    }
+
+    const result = outcome.value;
+    const actualCost =
+      result.costUsd ??
+      (result.usage
+        ? estimateCostUsd({
+            input: result.usage.input,
+            output: result.usage.output,
+            thoughts: result.usage.thoughts,
+          })
+        : estimate);
+    deps.budget.record(actualCost);
+
+    const prepared = result.images.map((image) => {
+      const bytes = Buffer.from(image.data, "base64");
+      const size = readImageSize(bytes);
+      return {
+        image,
+        bytes,
+        width: size.width,
+        height: size.height,
+      };
+    });
+
+    const outDir = await deps.guard.resolveOutputDir(
+      options.outputDir ?? deps.defaultOutDir,
+    );
+    const written: {
+      filePath: string;
+      width: number;
+      height: number;
+      byteLength: number;
+    }[] = [];
+    for (let index = 0; index < prepared.length; index += 1) {
+      const item = prepared[index];
+      const stem =
+        options.stems[index] ??
+        options.stems[options.stems.length - 1] ??
+        "image";
+      const filePath = await deps.guard.writeOutputFile(
+        outDir,
+        stem,
+        options.request.op,
+        item.bytes,
+        outputExtension(item.image.mime),
+      );
+      written.push({
+        filePath,
+        width: item.width,
+        height: item.height,
+        byteLength: item.bytes.length,
+      });
+    }
+
+    const lines = [`Wrote ${written.length} file(s):`];
+    for (const file of written) {
+      const kb = (file.byteLength / 1024).toFixed(1);
+      lines.push(`${file.filePath} (${file.width}x${file.height}, ${kb} KB)`);
+    }
+
+    if (options.editNote !== undefined) {
+      const first = prepared[0];
+      if (first !== undefined) {
+        lines.push(`Returned size: ${first.width}x${first.height}.`);
+      }
+      if (options.editNote.stretch > 0.02) {
+        lines.push(
+          `Note: the input's aspect ratio was snapped to ${options.editNote.ratio}; the result is not resized.`,
+        );
+      }
+    }
+
+    if (
+      options.expectedCount !== undefined &&
+      result.images.length !== options.expectedCount
+    ) {
+      lines.push(
+        `Warning: asked for ${options.expectedCount} image(s), got ${result.images.length}.`,
+      );
+    }
+
+    lines.push(`cost ≈ ${formatUsd(actualCost)} (${formatBudget(deps.budget)})`);
+    return textResult(lines.join("\n"));
+  }
+
+  return [
+    defineTool({
+      name: "pentimento_split",
+      title: "Split into layers",
+      description:
+        "Split one PNG or JPEG into 3-6 registered full-canvas layers with Nano Banana 3. " +
+        "Writes one PNG per layer to the output folder (a clean background plus isolated elements). " +
+        PROVIDER_COST_NOTE,
+      inputSchema: z.object({
+        path: z.string().min(1),
+        parts: z.number().int().min(3).max(6).default(4),
+        prompt: z.string().optional(),
+        size: sizeSchema,
+        outputDir: z.string().optional(),
+      }),
+      handler: async (args, extra) => {
+        const input = await loadImage(deps.guard, args.path);
+        const body: Nb3Request = {
+          op: "layers",
+          prompt: (args.prompt ?? "").trim(),
+          image: input.image,
+          layerCount: args.parts,
+          imageSize: args.size,
+          thinking: "medium",
+        };
+        const request = parseNb3Request(body);
+        return execute({
+          request,
+          extra,
+          outputDir: args.outputDir,
+          stems: [stemOf(args.path)],
+          expectedCount: args.parts,
+          cost: {
+            op: "layers",
+            size: args.size,
+            inputImages: 1,
+            outputImages: args.parts,
+          },
+        });
+      },
+    }),
+
+    defineTool({
+      name: "pentimento_transparent",
+      title: "Make a transparent PNG",
+      description:
+        "Generate a transparent-background PNG from a text prompt with Nano Banana 3. " +
+        "Writes one PNG to the output folder; optional aspectRatio must be one of the supported ratios. " +
+        PROVIDER_COST_NOTE,
+      inputSchema: z.object({
+        prompt: z.string(),
+        size: sizeSchema,
+        aspectRatio: aspectRatioSchema.optional(),
+        outputDir: z.string().optional(),
+      }),
+      handler: async (args, extra) => {
+        const body: Nb3Request = {
+          op: "transparent",
+          prompt: args.prompt.trim(),
+          imageSize: args.size,
+          thinking: "medium",
+          ...(args.aspectRatio === undefined
+            ? {}
+            : { aspectRatio: args.aspectRatio }),
+        };
+        const request = parseNb3Request(body);
+        return execute({
+          request,
+          extra,
+          outputDir: args.outputDir,
+          stems: ["image"],
+          cost: {
+            op: "transparent",
+            size: args.size,
+            inputImages: 0,
+            outputImages: 1,
+          },
+        });
+      },
+    }),
+
+    defineTool({
+      name: "pentimento_edit",
+      title: "Edit an image",
+      description:
+        "Edit a PNG or JPEG with a prompt and up to 6 reference images using Nano Banana 3. " +
+        "The aspect ratio is chosen from the input's real dimensions; the result is written at the model's returned size (not resized). " +
+        PROVIDER_COST_NOTE,
+      inputSchema: z.object({
+        path: z.string().min(1),
+        prompt: z.string(),
+        references: z.array(z.string().min(1)).max(6).optional(),
+        size: sizeSchema,
+        outputDir: z.string().optional(),
+      }),
+      handler: async (args, extra) => {
+        const input = await loadImage(deps.guard, args.path);
+        const references: Nb3Image[] = [];
+        for (const referencePath of args.references ?? []) {
+          references.push((await loadImage(deps.guard, referencePath)).image);
+        }
+        const ratio = nearestAspectRatio(input.width, input.height);
+        const body: Nb3Request = {
+          op: "edit",
+          prompt: args.prompt.trim(),
+          image: input.image,
+          references,
+          aspectRatio: ratio.ratio,
+          imageSize: args.size,
+          thinking: "medium",
+        };
+        const request = parseNb3Request(body);
+        return execute({
+          request,
+          extra,
+          outputDir: args.outputDir,
+          stems: [stemOf(args.path)],
+          editNote: { ratio: ratio.ratio, stretch: ratio.stretch },
+          cost: {
+            op: "edit",
+            size: args.size,
+            inputImages: 1 + references.length,
+            outputImages: 1,
+          },
+        });
+      },
+    }),
+
+    defineTool({
+      name: "pentimento_mask_edit",
+      title: "Mask edit",
+      description:
+        "Edit the white area of a PNG mask using Nano Banana 3 (Google only). " +
+        "The base image may be PNG or JPEG and the mask must be PNG; writes one PNG to the output folder. " +
+        PROVIDER_COST_NOTE,
+      inputSchema: z.object({
+        path: z.string().min(1),
+        maskPath: z.string().min(1),
+        prompt: z.string(),
+        size: sizeSchema,
+        outputDir: z.string().optional(),
+      }),
+      handler: async (args, extra) => {
+        const input = await loadImage(deps.guard, args.path);
+        const mask = await loadImage(deps.guard, args.maskPath);
+        if (mask.type !== "png") {
+          throw new Error(`The mask must be a PNG file: ${args.maskPath}`);
+        }
+        const body: Nb3Request = {
+          op: "mask",
+          prompt: args.prompt.trim(),
+          image: input.image,
+          mask: mask.image,
+          imageSize: args.size,
+          thinking: "medium",
+        };
+        const request = parseNb3Request(body);
+        return execute({
+          request,
+          extra,
+          outputDir: args.outputDir,
+          stems: [stemOf(args.path)],
+          cost: {
+            op: "mask",
+            size: args.size,
+            inputImages: 2,
+            outputImages: 1,
+          },
+        });
+      },
+    }),
+
+    defineTool({
+      name: "pentimento_cutout",
+      title: "Cut out objects",
+      description:
+        "Cut 1-6 named objects out of a PNG or JPEG using Nano Banana 3 (Google only). " +
+        "Writes one transparent PNG per object, in the order asked. " +
+        PROVIDER_COST_NOTE,
+      inputSchema: z.object({
+        path: z.string().min(1),
+        objects: z.array(z.string().min(1)).min(1).max(6),
+        size: sizeSchema,
+        outputDir: z.string().optional(),
+      }),
+      handler: async (args, extra) => {
+        const input = await loadImage(deps.guard, args.path);
+        const ratio = nearestAspectRatio(input.width, input.height);
+        const body: Nb3Request = {
+          op: "cutout",
+          prompt: args.objects.join(", "),
+          image: input.image,
+          aspectRatio: ratio.ratio,
+          imageSize: args.size,
+          thinking: "medium",
+        };
+        const request = parseNb3Request(body);
+        return execute({
+          request,
+          extra,
+          outputDir: args.outputDir,
+          stems: [stemOf(args.path)],
+          expectedCount: args.objects.length,
+          cost: {
+            op: "cutout",
+            size: args.size,
+            inputImages: 1,
+            outputImages: args.objects.length,
+          },
+        });
+      },
+    }),
+
+    defineTool({
+      name: "pentimento_map",
+      title: "Depth or normals map",
+      description:
+        "Build a depth map or a camera-space normals map from a PNG or JPEG using Nano Banana 3 (Google only). " +
+        "Writes one PNG to the output folder. " +
+        PROVIDER_COST_NOTE,
+      inputSchema: z.object({
+        path: z.string().min(1),
+        kind: z.enum(["depth", "normals"]),
+        size: sizeSchema,
+        outputDir: z.string().optional(),
+      }),
+      handler: async (args, extra) => {
+        const input = await loadImage(deps.guard, args.path);
+        const ratio = nearestAspectRatio(input.width, input.height);
+        const body: Nb3Request = {
+          op: args.kind,
+          prompt: "",
+          image: input.image,
+          aspectRatio: ratio.ratio,
+          imageSize: args.size,
+          thinking: "high",
+        };
+        const request = parseNb3Request(body);
+        return execute({
+          request,
+          extra,
+          outputDir: args.outputDir,
+          stems: [stemOf(args.path)],
+          cost: {
+            op: args.kind,
+            size: args.size,
+            inputImages: 1,
+            outputImages: 1,
+          },
+        });
+      },
+    }),
+
+    defineTool({
+      name: "pentimento_upscale",
+      title: "Upscale images",
+      description:
+        "Upscale 1-14 PNG or JPEG images to 2K or 4K with Nano Banana 3 (Google only). " +
+        "Writes one PNG per input, in the same order. " +
+        PROVIDER_COST_NOTE,
+      inputSchema: z.object({
+        paths: z.array(z.string().min(1)).min(1).max(14),
+        size: upscaleSizeSchema,
+        outputDir: z.string().optional(),
+      }),
+      handler: async (args, extra) => {
+        const images: Nb3Image[] = [];
+        const stems: string[] = [];
+        for (const inputPath of args.paths) {
+          images.push((await loadImage(deps.guard, inputPath)).image);
+          stems.push(stemOf(inputPath));
+        }
+        const body: Nb3Request = {
+          op: "upscale",
+          prompt: "",
+          images,
+          imageSize: args.size,
+        };
+        const request = parseNb3Request(body);
+        return execute({
+          request,
+          extra,
+          outputDir: args.outputDir,
+          stems,
+          expectedCount: args.paths.length,
+          cost: {
+            op: "upscale",
+            size: args.size,
+            inputImages: args.paths.length,
+            outputImages: args.paths.length,
+          },
+        });
+      },
+    }),
+  ];
+}
