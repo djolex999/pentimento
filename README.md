@@ -4,7 +4,7 @@
 
 # Pentimento
 
-A browser-based image editor that splits one picture into registered layers, powered by Google's Nano Banana 3 (`gemini-nano-banana-3`) model.
+A browser-based image editor that splits one picture into registered layers, powered by the Nano Banana 3 (`gemini-nano-banana-3`) model. It runs on Google's Gemini API, and transparent backgrounds and layer splits can also run through [Kie.ai](https://kie.ai), which is cheaper.
 
 *Pentimento* is the painter's term for an earlier layer that shows through the paint on top. That is what the app does with a flat image: it pulls the hidden layers back out.
 
@@ -26,7 +26,7 @@ Image size can be set to 1K, 2K or 4K, and the model's thinking level to minimal
 
 ## Getting started
 
-You need Node.js 20 or later and a Gemini API key from [Google AI Studio](https://aistudio.google.com/).
+You need Node.js 20 or later and a Gemini API key from [Google AI Studio](https://aistudio.google.com/). A [Kie.ai](https://kie.ai) key is optional (see [Using Kie.ai](#using-kieai)).
 
 ```bash
 npm install
@@ -47,15 +47,24 @@ npm run dev
 
 The key is only read on the server, in `app/api/nb3/route.ts` through `lib/nb3.ts`. It is never sent to the browser.
 
+### Using Kie.ai
+
+Kie.ai serves the same model at lower prices. Add these to `.env.local` and restart the dev server:
+
+```
+NB3_PROVIDER=kie
+KIE_API_KEY=your-kie-key-here
+```
+
+Transparent background and Split then go through Kie. Mask edit and SVG still use Google, so keep `GEMINI_API_KEY` set. Kie has no mask edit, SVG or thinking setting, and it chooses the number of layers itself. Split on Kie is billed per returned layer.
+
 ### Optional settings
 
 | Variable | Effect |
 |---|---|
 | `ANALYZER_MODEL` | Gemini text model for the image check. Defaults to `gemini-3.5-flash`. |
-| `NB3_PROVIDER` | Set to `kie` to send the transparent and split operations to [Kie.ai](https://kie.ai) instead of Google. Mask edit and SVG always use Google. |
+| `NB3_PROVIDER` | Set to `kie` to send the transparent and split operations to Kie.ai instead of Google. See above. |
 | `KIE_API_KEY` | Your Kie.ai key. Needed only when `NB3_PROVIDER=kie`. |
-
-Kie lists the same model at lower prices. It has no mask edit, SVG output or thinking setting, and it chooses the number of layers itself. Split on Kie is billed per returned layer.
 
 ## How it works
 
