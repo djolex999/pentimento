@@ -9,8 +9,8 @@ const Editor = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex min-h-screen items-center justify-center bg-zinc-100">
-        <p role="status" className="text-sm font-medium text-zinc-600">
+      <div className="flex h-dvh items-center justify-center bg-app">
+        <p role="status" className="text-sm font-medium text-dim">
           Loading editor…
         </p>
       </div>

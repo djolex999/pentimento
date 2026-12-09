@@ -6,6 +6,8 @@ import {
   useState,
   type ChangeEvent,
   type CSSProperties,
+  type DragEvent,
+  type KeyboardEvent,
 } from "react";
 import type Konva from "konva";
 import {
@@ -15,7 +17,18 @@ import {
   Line,
   Stage,
 } from "react-konva";
+import { BusyOverlay } from "@/components/BusyOverlay";
+import {
+  AlertIcon,
+  CloseIcon,
+  DownloadIcon,
+  ImageIcon,
+  PanelIcon,
+  UploadIcon,
+} from "@/components/icons";
 import { LayerPanel, type LayerItem } from "@/components/LayerPanel";
+import { Segmented } from "@/components/Segmented";
+import { ToolRail } from "@/components/ToolRail";
 import {
   requestNb3,
   type Nb3Image,
@@ -24,22 +37,32 @@ import {
 } from "@/lib/nb3-client";
 import { renderMaskPng, type MaskStroke } from "@/lib/mask";
 
-const MAX_STAGE_WIDTH = 900;
-const MAX_STAGE_HEIGHT = 560;
+const STAGE_PADDING = 40;
 const MIN_BRUSH_SIZE = 4;
 const MAX_BRUSH_SIZE = 120;
 const DEFAULT_BRUSH_SIZE = 28;
 
-const LAYER_COUNTS = [3, 4, 5, 6] as const;
-const IMAGE_SIZES = ["1K", "2K", "4K"] as const;
-const THINKING_LEVELS = ["minimal", "medium", "high"] as const;
+const LAYER_COUNT_OPTIONS = [3, 4, 5, 6].map((count) => ({
+  value: count,
+  label: String(count),
+}));
+const IMAGE_SIZE_OPTIONS: { value: Nb3ImageSize; label: string }[] = [
+  { value: "1K", label: "1K" },
+  { value: "2K", label: "2K" },
+  { value: "4K", label: "4K" },
+];
+const THINKING_OPTIONS: { value: Nb3Thinking; label: string }[] = [
+  { value: "minimal", label: "Minimal" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+];
 
 const CHECKERBOARD_STYLE: CSSProperties = {
-  backgroundColor: "#ffffff",
+  backgroundColor: "#f4f5f7",
   backgroundImage:
-    "linear-gradient(45deg, #e4e4e7 25%, transparent 25%), linear-gradient(-45deg, #e4e4e7 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e4e4e7 75%), linear-gradient(-45deg, transparent 75%, #e4e4e7 75%)",
-  backgroundSize: "20px 20px",
-  backgroundPosition: "0 0, 0 10px, 10px -10px, -10px 0",
+    "linear-gradient(45deg, #d8dadf 25%, transparent 25%), linear-gradient(-45deg, #d8dadf 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #d8dadf 75%), linear-gradient(-45deg, transparent 75%, #d8dadf 75%)",
+  backgroundSize: "16px 16px",
+  backgroundPosition: "0 0, 0 8px, 8px -8px, -8px 0",
 };
 
 type BusyAction = "upload" | "layers" | "transparent" | "svg" | "mask";
@@ -169,16 +192,22 @@ function LayerImage({ layer, placement }: LayerImageProps) {
 type UploadControlProps = {
   busy: boolean;
   uploading: boolean;
+  variant: "bar" | "primary";
   onChange: (event: ChangeEvent<HTMLInputElement>) => void;
 };
 
-function UploadControl({ busy, uploading, onChange }: UploadControlProps) {
+function UploadControl({ busy, uploading, variant, onChange }: UploadControlProps) {
+  const look =
+    variant === "primary"
+      ? "bg-accent px-4 py-2 text-accent-ink hover:brightness-110"
+      : "border border-line-strong bg-raised px-3 py-1.5 text-ink hover:bg-hover";
   return (
     <label
-      className={`inline-flex cursor-pointer items-center justify-center rounded-lg px-4 py-2 text-sm font-semibold text-white focus-within:ring-2 focus-within:ring-zinc-900 focus-within:ring-offset-2 ${
-        busy ? "cursor-not-allowed bg-zinc-400" : "bg-zinc-900 hover:bg-zinc-700"
+      className={`inline-flex items-center justify-center gap-2 rounded-lg text-[13px] font-semibold transition-colors focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent ${look} ${
+        busy ? "cursor-not-allowed opacity-50" : "cursor-pointer"
       }`}
     >
+      <UploadIcon className="h-4 w-4" />
       {uploading ? "Loading…" : "Upload image"}
       <input
         type="file"
@@ -208,14 +237,18 @@ export function Editor() {
   const stageRef = useRef<Konva.Stage | null>(null);
   const drawingRef = useRef(false);
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
-  const [containerWidth, setContainerWidth] = useState(MAX_STAGE_WIDTH);
+  const [containerSize, setContainerSize] = useState({ width: 900, height: 560 });
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
     const element = canvasContainerRef.current;
     if (!element) return;
     const observer = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect.width;
-      if (typeof width === "number" && width > 0) setContainerWidth(width);
+      const rect = entries[0]?.contentRect;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        setContainerSize({ width: rect.width, height: rect.height });
+      }
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -230,10 +263,11 @@ export function Editor() {
   let stageWidth = 0;
   let stageHeight = 0;
   if (stageBase) {
-    const maxWidth = Math.max(1, Math.min(containerWidth, MAX_STAGE_WIDTH));
+    const maxWidth = Math.max(1, containerSize.width - STAGE_PADDING * 2);
+    const maxHeight = Math.max(1, containerSize.height - STAGE_PADDING * 2);
     const scale = Math.min(
       maxWidth / stageBase.width,
-      MAX_STAGE_HEIGHT / stageBase.height,
+      maxHeight / stageBase.height,
       1,
     );
     stageWidth = Math.max(1, Math.round(stageBase.width * scale));
@@ -244,6 +278,10 @@ export function Editor() {
     maskMode && selectedLayer
       ? fitPlacement(selectedLayer, stageWidth, stageHeight)
       : null;
+  const zoomPercent = stageBase
+    ? Math.round((stageWidth / stageBase.width) * 100)
+    : null;
+  const statusLayer = selectedLayer ?? layers[0] ?? null;
   const renderedLayers = maskMode && selectedLayer ? [selectedLayer] : visibleLayers;
 
   function pointerToImage(clamp: boolean): { x: number; y: number } | null {
@@ -454,6 +492,29 @@ export function Editor() {
     setStrokes([]);
   }
 
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const target = event.target;
+    if (
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+    ) {
+      return;
+    }
+    if (busy) return;
+    const key = event.key.toLowerCase();
+    if (key === "v" && maskMode) closeMaskTool();
+    if (key === "b" && !maskMode && selectedLayer) openMaskTool();
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragging(false);
+    const file = event.dataTransfer.files[0];
+    if (file) void handleUpload(file);
+  }
+
   async function handleGenerateLayers() {
     if (busy) return;
     if (!selectedLayer) {
@@ -604,317 +665,336 @@ export function Editor() {
     }
   }
 
+  const statusText = pending ? PENDING_LABELS[pending] : "Ready";
+  const sectionTitle = "text-xs font-semibold text-ink";
+  const secondaryButton =
+    "inline-flex items-center justify-center gap-2 rounded-lg border border-line-strong bg-raised px-3 py-1.5 text-[13px] font-semibold text-ink transition-colors hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-raised";
+
   return (
-    <div className="flex min-h-screen flex-col bg-zinc-100 text-zinc-900">
-      <header className="border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight">
-              NB3 Layer Editor
-            </h1>
-            <p className="text-sm text-zinc-500">
-              Split, isolate, and edit images as registered layers.
-            </p>
-          </div>
+    <div
+      onKeyDown={handleKeyDown}
+      className="flex h-dvh flex-col bg-app text-ink"
+    >
+      <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-panel px-3">
+        <div className="flex items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className="grid h-6 w-6 place-items-center rounded-md bg-accent text-accent-ink"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+              <path d="M12 3l9 5-9 5-9-5z" />
+              <path d="M3 12.5l9 5 9-5-2.2-1.2L12 14.8 5.2 11.3z" opacity="0.7" />
+              <path d="M3 16.5l9 5 9-5-2.2-1.2L12 18.8l-6.8-3.5z" opacity="0.4" />
+            </svg>
+          </span>
+          <h1 className="text-[13px] font-semibold tracking-tight">
+            NB3 Layer Editor
+          </h1>
+        </div>
+
+        <div
+          className="mx-1 hidden h-4 w-px bg-line md:block"
+          aria-hidden="true"
+        />
+        <p className="hidden min-w-0 truncate text-xs text-faint md:block">
+          {statusLayer ? statusLayer.name : "No image"}
+        </p>
+
+        <div className="ml-auto flex items-center gap-2">
           <UploadControl
             busy={busy}
             uploading={pending === "upload"}
+            variant="bar"
             onChange={handleFileChange}
           />
+          {svgDownload ? (
+            <a
+              href={`data:${svgDownload.mime};base64,${svgDownload.data}`}
+              download="nb3-result.svg"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-[13px] font-semibold text-accent-ink transition hover:brightness-110"
+            >
+              <DownloadIcon className="h-4 w-4" />
+              Download SVG
+            </a>
+          ) : (
+            <button
+              type="button"
+              disabled
+              title="Create an SVG to enable download"
+              className={secondaryButton}
+            >
+              <DownloadIcon className="h-4 w-4" />
+              Download SVG
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setInspectorOpen((open) => !open)}
+            aria-expanded={inspectorOpen}
+            aria-controls="inspector"
+            aria-label="Toggle inspector"
+            title="Toggle inspector"
+            className="grid h-8 w-8 place-items-center rounded-lg border border-line-strong bg-raised text-dim hover:bg-hover hover:text-ink lg:hidden"
+          >
+            <PanelIcon className="h-4 w-4" />
+          </button>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 px-4 py-5 sm:px-6 lg:flex-row lg:items-start">
-        <section className="min-w-0 flex-1 space-y-4">
-          <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold">Canvas</h2>
-                <p className="text-xs text-zinc-500">
-                  {maskMode && selectedLayer
-                    ? `Masking ${selectedLayer.name}`
-                    : `${visibleLayers.length} of ${layers.length} layers visible`}
-                </p>
-              </div>
-              {maskMode ? (
-                <span className="rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-700">
-                  Mask mode
+      <div className="relative flex min-h-0 flex-1">
+        <ToolRail
+          maskMode={maskMode}
+          busy={busy}
+          pendingAction={pending}
+          hasSelection={selectedLayer !== null}
+          hasStrokes={strokes.length > 0}
+          onSelectTool={() => {
+            if (maskMode) closeMaskTool();
+          }}
+          onBrushTool={() => {
+            if (!maskMode) openMaskTool();
+          }}
+          onSplit={() => {
+            setInspectorOpen(false);
+            void handleGenerateLayers();
+          }}
+          onTransparent={() => {
+            setInspectorOpen(false);
+            void handleTransparent();
+          }}
+          onSvg={() => {
+            setInspectorOpen(false);
+            void handleSvg();
+          }}
+          onMaskEdit={() => {
+            setInspectorOpen(false);
+            void handleMaskEdit();
+          }}
+        />
+
+        <main className="relative min-h-0 min-w-0 flex-1 bg-canvas">
+          <div
+            ref={canvasContainerRef}
+            className="absolute inset-0 flex items-center justify-center overflow-hidden"
+          >
+            {layers.length === 0 ? (
+              <div
+                onDragOver={(event) => {
+                  event.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={handleDrop}
+                className={`mx-6 flex w-full max-w-md flex-col items-center rounded-2xl border border-dashed px-8 py-14 text-center transition-colors ${
+                  dragging
+                    ? "border-accent bg-accent/5"
+                    : "border-line-strong bg-panel/60"
+                }`}
+              >
+                <span className="grid h-12 w-12 place-items-center rounded-xl bg-raised text-accent">
+                  <ImageIcon className="h-6 w-6" />
                 </span>
-              ) : null}
-            </div>
-
-            <div
-              ref={canvasContainerRef}
-              className="flex w-full justify-center overflow-auto"
-            >
-              {layers.length === 0 ? (
-                <div className="flex min-h-[360px] w-full flex-col items-center justify-center rounded-lg border-2 border-dashed border-zinc-300 bg-zinc-50 px-6 py-16 text-center">
-                  <p className="text-base font-semibold text-zinc-800">
-                    Start with an image
-                  </p>
-                  <p className="mt-1 max-w-sm text-sm text-zinc-500">
-                    Upload a PNG or JPEG. It becomes the first layer, then you
-                    can split it, create transparent art, or paint a mask.
-                  </p>
-                  <div className="mt-4">
-                    <UploadControl
-                      busy={busy}
-                      uploading={pending === "upload"}
-                      onChange={handleFileChange}
-                    />
-                  </div>
-                  {pending === "upload" ? (
-                    <p
-                      role="status"
-                      className="mt-3 text-sm font-medium text-zinc-600"
-                    >
-                      {PENDING_LABELS.upload}
-                    </p>
-                  ) : null}
+                <h2 className="mt-4 text-base font-semibold">
+                  Drop an image to start
+                </h2>
+                <p className="mt-1.5 max-w-xs text-[13px] leading-relaxed text-dim">
+                  PNG or JPEG. It becomes your first layer. From there you can
+                  split it into parts, make it transparent, create an SVG, or
+                  paint a mask to edit one area.
+                </p>
+                <div className="mt-5">
+                  <UploadControl
+                    busy={busy}
+                    uploading={pending === "upload"}
+                    variant="primary"
+                    onChange={handleFileChange}
+                  />
                 </div>
-              ) : (
-                <div
-                  className="relative rounded-lg ring-1 ring-zinc-200 shadow-inner"
-                  style={CHECKERBOARD_STYLE}
+                {pending === "upload" ? (
+                  <p role="status" className="mt-3 text-xs text-dim">
+                    {PENDING_LABELS.upload}
+                  </p>
+                ) : null}
+              </div>
+            ) : (
+              <div
+                className="relative shadow-[0_0_0_1px_var(--color-line-strong),0_12px_40px_rgba(0,0,0,0.5)]"
+                style={CHECKERBOARD_STYLE}
+              >
+                <Stage
+                  ref={stageRef}
+                  width={stageWidth}
+                  height={stageHeight}
+                  style={{
+                    display: "block",
+                    touchAction: "none",
+                    cursor: maskMode ? "crosshair" : "default",
+                  }}
+                  onPointerDown={maskMode ? handlePointerDown : undefined}
+                  onPointerMove={maskMode ? handlePointerMove : undefined}
+                  onPointerUp={endStroke}
+                  onPointerLeave={endStroke}
+                  onPointerCancel={endStroke}
                 >
-                  <Stage
-                    ref={stageRef}
-                    width={stageWidth}
-                    height={stageHeight}
-                    style={{
-                      touchAction: "none",
-                      cursor: maskMode ? "crosshair" : "default",
-                    }}
-                    onPointerDown={maskMode ? handlePointerDown : undefined}
-                    onPointerMove={maskMode ? handlePointerMove : undefined}
-                    onPointerUp={endStroke}
-                    onPointerLeave={endStroke}
-                    onPointerCancel={endStroke}
-                  >
+                  <KonvaLayer listening={false}>
+                    {renderedLayers.map((layer) => (
+                      <LayerImage
+                        key={layer.id}
+                        layer={layer}
+                        placement={fitPlacement(layer, stageWidth, stageHeight)}
+                      />
+                    ))}
+                  </KonvaLayer>
+
+                  {maskMode && maskPlacement ? (
                     <KonvaLayer listening={false}>
-                      {renderedLayers.map((layer) => (
-                        <LayerImage
-                          key={layer.id}
-                          layer={layer}
-                          placement={fitPlacement(
-                            layer,
-                            stageWidth,
-                            stageHeight,
-                          )}
-                        />
-                      ))}
-                    </KonvaLayer>
+                      {strokes.map((stroke, strokeIndex) => {
+                        const points = stroke.points.map((value, index) =>
+                          index % 2 === 0
+                            ? maskPlacement.x + value * maskPlacement.scale
+                            : maskPlacement.y + value * maskPlacement.scale,
+                        );
+                        const strokeWidth = Math.max(
+                          1,
+                          stroke.size * maskPlacement.scale,
+                        );
 
-                    {maskMode && maskPlacement ? (
-                      <KonvaLayer listening={false}>
-                        {strokes.map((stroke, strokeIndex) => {
-                          const points = stroke.points.map((value, index) =>
-                            index % 2 === 0
-                              ? maskPlacement.x + value * maskPlacement.scale
-                              : maskPlacement.y + value * maskPlacement.scale,
-                          );
-                          const strokeWidth = Math.max(
-                            1,
-                            stroke.size * maskPlacement.scale,
-                          );
-
-                          if (points.length <= 2) {
-                            return (
-                              <Circle
-                                key={strokeIndex}
-                                x={points[0]}
-                                y={points[1]}
-                                radius={strokeWidth / 2}
-                                fill="rgba(244, 63, 94, 0.6)"
-                                listening={false}
-                              />
-                            );
-                          }
-
+                        if (points.length <= 2) {
                           return (
-                            <Line
+                            <Circle
                               key={strokeIndex}
-                              points={points}
-                              stroke="rgba(244, 63, 94, 0.6)"
-                              strokeWidth={strokeWidth}
-                              lineCap="round"
-                              lineJoin="round"
+                              x={points[0]}
+                              y={points[1]}
+                              radius={strokeWidth / 2}
+                              fill="rgba(244, 63, 94, 0.6)"
                               listening={false}
                             />
                           );
-                        })}
-                      </KonvaLayer>
-                    ) : null}
-                  </Stage>
+                        }
 
-                  {pending ? (
-                    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 rounded-lg bg-white/75 backdrop-blur-sm">
-                      <span
-                        aria-hidden="true"
-                        className="h-7 w-7 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-900"
-                      />
-                      <span
-                        role="status"
-                        className="text-sm font-medium text-zinc-700"
-                      >
-                        {PENDING_LABELS[pending]}
-                      </span>
-                    </div>
+                        return (
+                          <Line
+                            key={strokeIndex}
+                            points={points}
+                            stroke="rgba(244, 63, 94, 0.6)"
+                            strokeWidth={strokeWidth}
+                            lineCap="round"
+                            lineJoin="round"
+                            listening={false}
+                          />
+                        );
+                      })}
+                    </KonvaLayer>
                   ) : null}
-                </div>
-              )}
-            </div>
+                </Stage>
+
+                {pending ? (
+                  <BusyOverlay
+                    key={pending}
+                    label={PENDING_LABELS[pending]}
+                    slow={pending !== "upload"}
+                  />
+                ) : null}
+              </div>
+            )}
           </div>
 
-          <div className="space-y-4 rounded-xl border border-zinc-200 bg-white p-4 shadow-sm">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <label
-                  htmlFor="nb3-prompt"
-                  className="text-sm font-semibold"
-                >
-                  Prompt
-                </label>
-                <p className="text-xs text-zinc-500">
-                  Describe the change. Mask edits only affect painted areas.
-                </p>
-              </div>
-              {pending ? (
-                <span
-                  role="status"
-                  className="flex items-center gap-2 rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-600"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="h-3 w-3 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-700"
-                  />
-                  {PENDING_LABELS[pending]}
-                </span>
-              ) : null}
+          {maskMode && selectedLayer ? (
+            <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-panel/90 px-2.5 py-1 text-xs font-medium text-danger ring-1 ring-line-strong">
+              Mask mode · {selectedLayer.name}
             </div>
+          ) : null}
 
-            <textarea
-              id="nb3-prompt"
-              value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
-              rows={3}
-              placeholder="e.g. Remove the lamp and rebuild the wall behind it."
-              className="w-full resize-y rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm outline-none placeholder:text-zinc-400 focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"
-            />
-
-            {error ? (
-              <p
-                role="alert"
-                className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800"
-              >
+          {error ? (
+            <div
+              role="alert"
+              className="absolute inset-x-3 bottom-3 z-20 mx-auto flex max-w-lg items-start gap-3 rounded-xl border border-danger/40 bg-panel px-3.5 py-3 shadow-2xl"
+            >
+              <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
+              <p className="min-w-0 flex-1 text-[13px] leading-snug text-ink">
                 {error}
               </p>
-            ) : null}
-
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <label className="text-xs font-medium text-zinc-600">
-                Image size
-                <select
-                  value={imageSize}
-                  onChange={(event) =>
-                    setImageSize(event.target.value as Nb3ImageSize)
-                  }
-                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"
-                >
-                  {IMAGE_SIZES.map((size) => (
-                    <option key={size} value={size}>
-                      {size}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="text-xs font-medium text-zinc-600">
-                Thinking
-                <select
-                  value={thinking}
-                  onChange={(event) =>
-                    setThinking(event.target.value as Nb3Thinking)
-                  }
-                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"
-                >
-                  {THINKING_LEVELS.map((level) => (
-                    <option key={level} value={level}>
-                      {level}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="text-xs font-medium text-zinc-600">
-                Split parts
-                <select
-                  value={layerCount}
-                  onChange={(event) =>
-                    setLayerCount(Number(event.target.value))
-                  }
-                  className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900"
-                >
-                  {LAYER_COUNTS.map((count) => (
-                    <option key={count} value={count}>
-                      {count}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={busy || maskMode}
-                onClick={() => void handleGenerateLayers()}
-                className="rounded-lg bg-zinc-900 px-3 py-2 text-sm font-semibold text-white hover:bg-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
+                onClick={() => setError(null)}
+                aria-label="Dismiss error"
+                className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-dim hover:bg-hover hover:text-ink"
               >
-                Split into layers
-              </button>
-              <button
-                type="button"
-                disabled={busy || maskMode}
-                onClick={() => void handleTransparent()}
-                className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Make transparent
-              </button>
-              <button
-                type="button"
-                disabled={busy || maskMode}
-                onClick={() => void handleSvg()}
-                className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold text-zinc-800 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Create SVG
-              </button>
-              <button
-                type="button"
-                disabled={busy || (!maskMode && !selectedLayer)}
-                onClick={maskMode ? closeMaskTool : openMaskTool}
-                className={
-                  maskMode
-                    ? "rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-40"
-                    : "rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
-                }
-              >
-                {maskMode ? "Exit mask" : "Mask edit"}
+                <CloseIcon className="h-4 w-4" />
               </button>
             </div>
+          ) : null}
+        </main>
+
+        <aside
+          id="inspector"
+          aria-label="Inspector"
+          className={`flex w-[320px] shrink-0 flex-col border-l border-line bg-panel transition-[transform,visibility] duration-200 max-lg:absolute max-lg:inset-y-0 max-lg:right-0 max-lg:z-30 max-lg:shadow-2xl ${
+            inspectorOpen ? "" : "max-lg:invisible max-lg:translate-x-full"
+          }`}
+        >
+          <LayerPanel
+            layers={layers}
+            selectedId={selectedId}
+            disabled={busy}
+            pendingCount={pending === "layers" ? layerCount : 0}
+            onSelect={selectLayer}
+            onToggleVisibility={toggleVisibility}
+            onMoveUp={(index) => moveLayer(index, 1)}
+            onMoveDown={(index) => moveLayer(index, -1)}
+            onDelete={deleteLayer}
+          />
+
+          <div className="scroll-thin max-h-[60%] shrink-0 space-y-4 overflow-y-auto border-t border-line p-3">
+            <div>
+              <label
+                htmlFor="nb3-prompt"
+                className={`mb-1.5 block ${sectionTitle}`}
+              >
+                Prompt
+              </label>
+              <textarea
+                id="nb3-prompt"
+                value={prompt}
+                onChange={(event) => setPrompt(event.target.value)}
+                rows={3}
+                placeholder="Describe the change, e.g. remove the lamp and rebuild the wall behind it"
+                className="w-full resize-none rounded-lg border border-line-strong bg-app px-3 py-2 text-[13px] leading-snug text-ink placeholder:text-faint focus:border-accent focus-visible:outline-none"
+              />
+              <p className="mt-1 text-[11px] text-faint">
+                Mask edits only change the painted area.
+              </p>
+            </div>
+
+            <Segmented
+              legend="Image size"
+              name="image-size"
+              value={imageSize}
+              options={IMAGE_SIZE_OPTIONS}
+              onChange={setImageSize}
+            />
+            <Segmented
+              legend="Thinking"
+              name="thinking"
+              value={thinking}
+              options={THINKING_OPTIONS}
+              onChange={setThinking}
+            />
+            <Segmented
+              legend="Split parts"
+              name="split-parts"
+              value={layerCount}
+              options={LAYER_COUNT_OPTIONS}
+              onChange={setLayerCount}
+            />
 
             {maskMode && selectedLayer ? (
-              <div className="space-y-3 rounded-lg border border-rose-200 bg-rose-50 p-3">
+              <div className="space-y-2.5 rounded-lg border border-danger/30 bg-app p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="brush-size"
-                    className="text-xs font-semibold text-rose-900"
-                  >
+                  <label htmlFor="brush-size" className={sectionTitle}>
                     Brush size
                   </label>
-                  <span className="text-xs font-medium text-rose-800">
-                    {brushSize}px
-                  </span>
+                  <span className="text-xs text-dim">{brushSize}px</span>
                 </div>
                 <input
                   id="brush-size"
@@ -925,58 +1005,57 @@ export function Editor() {
                   value={brushSize}
                   disabled={busy}
                   onChange={(event) => setBrushSize(Number(event.target.value))}
-                  className="w-full accent-rose-600"
+                  className="w-full accent-accent"
                 />
-                <p className="text-xs text-rose-800">
+                <p className="text-[11px] leading-snug text-faint">
                   Paint on the canvas to choose the area to change in{" "}
-                  {selectedLayer.name}.
+                  {selectedLayer.name}, then run Mask edit.
                 </p>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={busy || strokes.length === 0}
-                    onClick={() => void handleMaskEdit()}
-                    className="rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    Apply mask edit
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy || strokes.length === 0}
-                    onClick={() => setStrokes([])}
-                    className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-sm font-semibold text-rose-800 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    Clear mask
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  disabled={busy || strokes.length === 0}
+                  onClick={() => setStrokes([])}
+                  className={`${secondaryButton} w-full`}
+                >
+                  Clear mask
+                </button>
               </div>
             ) : null}
-
-            {svgDownload ? (
-              <a
-                href={`data:${svgDownload.mime};base64,${svgDownload.data}`}
-                download="nb3-result.svg"
-                className="inline-flex items-center justify-center rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100"
-              >
-                Download SVG
-              </a>
-            ) : null}
           </div>
-        </section>
+        </aside>
+      </div>
 
-        <div className="w-full lg:w-80 lg:shrink-0">
-          <LayerPanel
-            layers={layers}
-            selectedId={selectedId}
-            disabled={busy}
-            onSelect={selectLayer}
-            onToggleVisibility={toggleVisibility}
-            onMoveUp={(index) => moveLayer(index, 1)}
-            onMoveDown={(index) => moveLayer(index, -1)}
-            onDelete={deleteLayer}
+      <footer
+        className="flex h-7 shrink-0 items-center gap-4 overflow-hidden whitespace-nowrap border-t border-line bg-panel px-3 text-[11px] text-dim"
+      >
+        <span>
+          {statusLayer
+            ? `${statusLayer.width} × ${statusLayer.height} px`
+            : "No image"}
+        </span>
+        <span>
+          {layers.length} {layers.length === 1 ? "layer" : "layers"}
+          {layers.length > 0 ? ` · ${visibleLayers.length} visible` : ""}
+        </span>
+        <span>Zoom {zoomPercent !== null ? `${zoomPercent}%` : "—"}</span>
+        {maskMode ? (
+          <span className="text-danger">
+            Mask · {strokes.length} {strokes.length === 1 ? "stroke" : "strokes"}
+          </span>
+        ) : null}
+        <span
+          role="status"
+          className="ml-auto flex items-center gap-1.5"
+        >
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 rounded-full ${
+              pending ? "animate-pulse bg-accent" : "bg-faint"
+            }`}
           />
-        </div>
-      </main>
+          {statusText}
+        </span>
+      </footer>
     </div>
   );
 }
