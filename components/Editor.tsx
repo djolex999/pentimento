@@ -31,7 +31,7 @@ const MAX_BRUSH_SIZE = 120;
 const DEFAULT_BRUSH_SIZE = 28;
 
 const LAYER_COUNTS = [3, 4, 5, 6] as const;
-const IMAGE_SIZES = ["1K", "2K", "4K"] as const;
+const IMAGE_SIZES = ["1K", "2K", "4K", "8K"] as const;
 const THINKING_LEVELS = ["minimal", "medium", "high"] as const;
 
 const CHECKERBOARD_STYLE: CSSProperties = {
@@ -674,7 +674,7 @@ export function Editor() {
                 </div>
               ) : (
                 <div
-                  className="relative rounded-lg border border-zinc-200 shadow-inner"
+                  className="relative rounded-lg ring-1 ring-zinc-200 shadow-inner"
                   style={CHECKERBOARD_STYLE}
                 >
                   <Stage
