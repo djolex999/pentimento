@@ -2,9 +2,7 @@
 
 ## Now
 
-- [ ] Add a GitHub remote (djolex999/pentimento) and push main. Waiting on the user: repo name and private or public.
-- [ ] Open the PR once a remote exists. main already contains the redesign, so a PR needs a new branch with a change to diff.
-- [ ] Commit DESIGN.md, tasks/ and handoff.md (uncommitted).
+- [ ] Open a PR: main already contains the redesign, so branch off with a new change (e.g. the DESIGN.md drift fixes) and PR into main.
 
 ## Next
 
@@ -16,6 +14,7 @@
 
 ## Done
 
+- [x] Created private GitHub repo djolex999/pentimento, added origin, pushed main (9bba81b).
 - [x] Redesign UI as a dark app shell (7ae337d): top bar, tool rail, canvas, inspector, status bar, tablet drawer.
 - [x] Rebrand to Pentimento (1067eee): logo, periwinkle accent, sepia selected-layer bar, credit line "Logo designed by Nano Banana 3".
 - [x] tsc, eslint, next build pass; screenshots of empty, loaded, mask, busy and error states at 1024 and 768 widths.
