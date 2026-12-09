@@ -1,0 +1,155 @@
+import { GoogleGenAI } from "@google/genai";
+
+const MODEL = "gemini-nano-banana-3";
+
+export type Nb3Op = "transparent" | "layers" | "mask" | "svg";
+
+export type Nb3Image = { mime: string; data: string };
+
+export type Nb3Request = {
+  op: Nb3Op;
+  prompt: string;
+  image?: Nb3Image; // base image (layers, mask)
+  mask?: Nb3Image; // binary PNG, white = editable (mask)
+  layerCount?: number; // 3-6 (layers)
+  aspectRatio?: string;
+  imageSize?: "1K" | "2K" | "4K" | "8K";
+  thinking?: "minimal" | "medium" | "high";
+};
+
+export type Nb3Result = { images: Nb3Image[] };
+
+type ContentBlock = { type: string; data?: string; mime_type?: string };
+type Step = { type: string; content?: ContentBlock[] };
+
+// shortcut: `interactions` is v1beta and may not be in the SDK typings yet; cast to a minimal shape. Replace with SDK types once they ship.
+type InteractionsClient = {
+  interactions: {
+    create(body: Record<string, unknown>): Promise<{ steps?: Step[] }>;
+  };
+};
+
+export class Nb3Error extends Error {
+  constructor(
+    message: string,
+    public status = 500,
+  ) {
+    super(message);
+  }
+}
+
+function client(): InteractionsClient {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Nb3Error("GEMINI_API_KEY is not set", 500);
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { apiVersion: "v1beta", timeout: 300_000 },
+  }) as unknown as InteractionsClient;
+}
+
+function imageBlock(img: Nb3Image, referenceType?: "base_image" | "mask") {
+  return {
+    type: "image",
+    mime_type: img.mime,
+    data: img.data,
+    ...(referenceType
+      ? { annotations: [{ type: "image_metadata", reference_type: referenceType }] }
+      : {}),
+  };
+}
+
+export function buildBody(req: Nb3Request): Record<string, unknown> {
+  const thinking = req.thinking ?? "medium";
+  const size = req.imageSize ?? "2K";
+
+  switch (req.op) {
+    case "transparent":
+      return {
+        model: MODEL,
+        input: req.prompt,
+        generation_config: { thinking_level: thinking },
+        response_format: {
+          type: "image",
+          background: "transparent",
+          mime_type: "image/png",
+          image_size: size,
+          ...(req.aspectRatio ? { aspect_ratio: req.aspectRatio } : {}),
+        },
+      };
+    case "layers": {
+      if (!req.image) throw new Nb3Error("layers requires image", 400);
+      const n = Math.min(6, Math.max(3, req.layerCount ?? 4));
+      return {
+        model: MODEL,
+        input: [
+          imageBlock(req.image),
+          {
+            type: "text",
+            text:
+              `Decompose this image into ${n} separate full-canvas registered layers, keeping every element at its EXACT original pixel coordinates and scale (do not re-center, enlarge, or crop any layer). ` +
+              `Layer 1 is the clean, fully inpainted background with all foreground elements removed; the others are isolated elements on a transparent background. ${req.prompt}`,
+          },
+        ],
+        generation_config: { thinking_level: "high" },
+        response_format: {
+          type: "image",
+          mime_type: "image/png",
+          image_size: size,
+          ...(req.aspectRatio ? { aspect_ratio: req.aspectRatio } : {}),
+        },
+      };
+    }
+    case "mask":
+      if (!req.image || !req.mask) throw new Nb3Error("mask requires image and mask", 400);
+      if (req.mask.mime !== "image/png") throw new Nb3Error("mask must be image/png", 400);
+      return {
+        model: MODEL,
+        input: [
+          imageBlock(req.image, "base_image"),
+          imageBlock(req.mask, "mask"),
+          { type: "text", text: req.prompt },
+        ],
+        response_modalities: ["text", "image"],
+        generation_config: { thinking_level: thinking },
+        response_format: { type: "image", mime_type: "image/png", image_size: size },
+      };
+    case "svg":
+      return {
+        model: MODEL,
+        input: req.prompt,
+        response_modalities: ["text", "image"],
+        generation_config: {
+          image_config: { task: "svg_layering" },
+          thinking_level: thinking,
+        },
+        response_format: {
+          type: "image",
+          image_size: size,
+          ...(req.aspectRatio ? { aspect_ratio: req.aspectRatio } : {}),
+        },
+      };
+  }
+}
+
+export async function runNb3(req: Nb3Request): Promise<Nb3Result> {
+  let interaction: { steps?: Step[] };
+  try {
+    interaction = await client().interactions.create(buildBody(req));
+  } catch (e) {
+    if (e instanceof Nb3Error) throw e;
+    const msg = e instanceof Error ? e.message : "unknown error";
+    throw new Nb3Error(`Gemini request failed: ${msg}`, 502);
+  }
+
+  const images: Nb3Image[] = [];
+  for (const step of interaction.steps ?? []) {
+    if (step.type !== "model_output") continue;
+    for (const block of step.content ?? []) {
+      if (block.type === "image" && block.data) {
+        images.push({ mime: block.mime_type ?? "image/png", data: block.data });
+      }
+    }
+  }
+  if (images.length === 0) throw new Nb3Error("Model returned no images", 502);
+  return { images };
+}
