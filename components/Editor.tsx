@@ -31,7 +31,7 @@ const MAX_BRUSH_SIZE = 120;
 const DEFAULT_BRUSH_SIZE = 28;
 
 const LAYER_COUNTS = [3, 4, 5, 6] as const;
-const IMAGE_SIZES = ["1K", "2K", "4K", "8K"] as const;
+const IMAGE_SIZES = ["1K", "2K", "4K"] as const;
 const THINKING_LEVELS = ["minimal", "medium", "high"] as const;
 
 const CHECKERBOARD_STYLE: CSSProperties = {
