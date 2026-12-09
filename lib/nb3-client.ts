@@ -1,4 +1,4 @@
-export type Nb3Op = "layers" | "transparent" | "svg" | "mask";
+export type Nb3Op = "layers" | "transparent" | "svg" | "mask" | "edit";
 
 export type Nb3Image = { mime: string; data: string };
 
@@ -24,7 +24,9 @@ export type Nb3Request = {
   prompt: string;
   image?: Nb3Image;
   mask?: Nb3Image;
+  references?: Nb3Image[];
   layerCount?: number;
+  aspectRatio?: string;
   imageSize?: Nb3ImageSize;
   thinking?: Nb3Thinking;
 };

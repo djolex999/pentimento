@@ -2,15 +2,18 @@ import { GoogleGenAI } from "@google/genai";
 
 const MODEL = "gemini-nano-banana-3";
 
-export type Nb3Op = "transparent" | "layers" | "mask" | "svg";
+export type Nb3Op = "transparent" | "layers" | "mask" | "svg" | "edit";
 
 export type Nb3Image = { mime: string; data: string };
+
+export const MAX_EDIT_REFERENCES = 6;
 
 export type Nb3Request = {
   op: Nb3Op;
   prompt: string;
-  image?: Nb3Image; // base image (layers, mask)
+  image?: Nb3Image; // base image (layers, mask, edit)
   mask?: Nb3Image; // binary PNG, white = editable (mask)
+  references?: Nb3Image[]; // reference images (edit)
   layerCount?: number; // 3-6 (layers)
   aspectRatio?: string;
   imageSize?: "1K" | "2K" | "4K" | "8K";
@@ -82,6 +85,16 @@ function imageBlock(img: Nb3Image, referenceType?: "base_image" | "mask") {
   };
 }
 
+export function editPrompt(prompt: string, referenceCount: number): string {
+  const references =
+    referenceCount === 1
+      ? " Image 2 is a reference image."
+      : referenceCount > 1
+        ? ` Images 2 to ${referenceCount + 1} are reference images.`
+        : "";
+  return `Image 1 is the picture to edit.${references} ${prompt.trim()} Keep everything else in Image 1 unchanged.`;
+}
+
 export function buildBody(req: Nb3Request): Record<string, unknown> {
   const thinking = req.thinking ?? "medium";
   const size = req.imageSize ?? "2K";
@@ -115,6 +128,31 @@ export function buildBody(req: Nb3Request): Record<string, unknown> {
           },
         ],
         generation_config: { thinking_level: "high" },
+        response_format: {
+          type: "image",
+          mime_type: "image/png",
+          image_size: size,
+          ...(req.aspectRatio ? { aspect_ratio: req.aspectRatio } : {}),
+        },
+      };
+    }
+    case "edit": {
+      if (!req.image) throw new Nb3Error("edit requires image", 400);
+      const references = req.references ?? [];
+      if (references.length > MAX_EDIT_REFERENCES) {
+        throw new Nb3Error(
+          `edit supports at most ${MAX_EDIT_REFERENCES} reference images`,
+          400,
+        );
+      }
+      return {
+        model: MODEL,
+        input: [
+          imageBlock(req.image),
+          ...references.map((reference) => imageBlock(reference)),
+          { type: "text", text: editPrompt(req.prompt, references.length) },
+        ],
+        generation_config: { thinking_level: thinking },
         response_format: {
           type: "image",
           mime_type: "image/png",

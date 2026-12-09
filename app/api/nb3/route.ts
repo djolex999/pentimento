@@ -1,9 +1,10 @@
+import { SUPPORTED_ASPECT_RATIOS } from "@/lib/aspect";
 import { isImageInput } from "@/lib/image-input";
 import { runKie } from "@/lib/kie";
-import { Nb3Error, runNb3, type Nb3Request } from "@/lib/nb3";
+import { MAX_EDIT_REFERENCES, Nb3Error, runNb3, type Nb3Request } from "@/lib/nb3";
 
-const OPS = ["transparent", "layers", "mask", "svg"] as const;
-const KIE_OPS: ReadonlySet<Nb3Request["op"]> = new Set(["transparent", "layers"]);
+const OPS = ["transparent", "layers", "mask", "svg", "edit"] as const;
+const KIE_OPS: ReadonlySet<Nb3Request["op"]> = new Set(["transparent", "layers", "edit"]);
 
 export async function POST(request: Request) {
   let body: unknown;
@@ -15,6 +16,26 @@ export async function POST(request: Request) {
   const b = body as Partial<Nb3Request> | null;
   if (!b || !OPS.includes(b.op as (typeof OPS)[number]) || typeof b.prompt !== "string" || !b.prompt.trim()) {
     return Response.json({ error: "op and prompt are required" }, { status: 400 });
+  }
+  if (b.op === "edit") {
+    if (b.image === undefined) {
+      return Response.json({ error: "edit requires an image" }, { status: 400 });
+    }
+    const references = b.references;
+    if (
+      references !== undefined &&
+      (!Array.isArray(references) ||
+        references.length > MAX_EDIT_REFERENCES ||
+        !references.every(isImageInput))
+    ) {
+      return Response.json({ error: "Invalid references" }, { status: 400 });
+    }
+    if (
+      b.aspectRatio !== undefined &&
+      !SUPPORTED_ASPECT_RATIOS.includes(b.aspectRatio)
+    ) {
+      return Response.json({ error: "Invalid aspect ratio" }, { status: 400 });
+    }
   }
   if (b.image !== undefined && !isImageInput(b.image)) {
     return Response.json({ error: "Invalid image" }, { status: 400 });
