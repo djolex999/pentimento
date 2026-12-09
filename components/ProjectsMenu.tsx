@@ -19,12 +19,16 @@ type ProjectsMenuProps = {
   currentName: string | null;
   status: ProjectStatus;
   storageAvailable: boolean;
+  notice: string | null;
+  actionError: string | null;
   busy: boolean;
   onOpen: (id: string) => void;
   onCreateNew: () => void;
   onRename: (id: string, name: string) => void;
   onDuplicate: (id: string) => void;
   onRemove: (id: string) => void;
+  onDismissNotice: () => void;
+  onDismissActionError: () => void;
 };
 
 const buttonClass =
@@ -99,12 +103,16 @@ export function ProjectsMenu({
   currentName,
   status,
   storageAvailable,
+  notice,
+  actionError,
   busy,
   onOpen,
   onCreateNew,
   onRename,
   onDuplicate,
   onRemove,
+  onDismissNotice,
+  onDismissActionError,
 }: ProjectsMenuProps) {
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -118,6 +126,7 @@ export function ProjectsMenu({
 
   const displayName = currentName ?? "Untitled";
   const warning = status === "failed" || !storageAvailable;
+  const showDot = warning || notice !== null;
 
   function resetRowState() {
     setEditingId(null);
@@ -306,10 +315,12 @@ export function ProjectsMenu({
       >
         <span className="sr-only">Projects: </span>
         <span className="max-w-[12rem] truncate">{displayName}</span>
-        {warning ? (
+        {showDot ? (
           <>
             <span className="sr-only">
-              Warning: changes are not being saved.
+              {warning
+                ? "Warning: changes are not being saved."
+                : "Notice: a project limit notice is waiting."}
             </span>
             <span
               aria-hidden="true"
@@ -329,6 +340,39 @@ export function ProjectsMenu({
           onKeyDown={handleMenuKeyDown}
           className="scroll-thin absolute right-0 top-full z-50 mt-2 max-h-[min(36rem,calc(100dvh-7rem))] w-[23rem] overflow-y-auto rounded-lg border border-line-strong bg-panel p-1 shadow-2xl"
         >
+          {notice ? (
+            <div className="mb-1 flex items-start gap-2 rounded-md bg-raised px-2.5 py-1.5">
+              <p className="min-w-0 flex-1 text-meta leading-snug text-dim">
+                {notice}
+              </p>
+              <button
+                type="button"
+                onClick={onDismissNotice}
+                className={actionButtonClass}
+              >
+                Dismiss
+              </button>
+            </div>
+          ) : null}
+
+          {actionError ? (
+            <div
+              role="alert"
+              className="mb-1 flex items-start gap-2 rounded-md border border-danger/40 bg-app px-2.5 py-1.5"
+            >
+              <p className="min-w-0 flex-1 text-meta leading-snug text-danger">
+                {actionError}
+              </p>
+              <button
+                type="button"
+                onClick={onDismissActionError}
+                className={actionButtonClass}
+              >
+                Dismiss
+              </button>
+            </div>
+          ) : null}
+
           <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
             <span className="min-w-0 truncate text-ui font-semibold text-ink">
               {displayName}

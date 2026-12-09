@@ -333,12 +333,16 @@ export function Editor() {
     currentName,
     status: projectStatus,
     saveError,
+    actionError,
+    notice,
     storageAvailable,
     open: openProject,
     createNew: createNewProject,
     rename: renameProject,
     duplicate: duplicateProject,
     remove: removeProject,
+    dismissActionError,
+    dismissNotice,
   } = useProjects({
     layers,
     settings: projectSettings,
@@ -874,12 +878,16 @@ export function Editor() {
             currentName={currentName}
             status={projectStatus}
             storageAvailable={storageAvailable}
+            notice={notice}
+            actionError={actionError}
             busy={busy}
             onOpen={(id) => void openProject(id)}
             onCreateNew={() => void createNewProject()}
             onRename={(id, name) => void renameProject(id, name)}
             onDuplicate={(id) => void duplicateProject(id)}
             onRemove={(id) => void removeProject(id)}
+            onDismissNotice={dismissNotice}
+            onDismissActionError={dismissActionError}
           />
           <ExportMenu layers={layers} onError={setError} />
           <button

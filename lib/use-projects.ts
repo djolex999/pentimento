@@ -3,6 +3,7 @@ import type { LayerItem } from "@/components/LayerPanel";
 import {
   changedLayerIds,
   defaultProjectName,
+  MAX_PROJECTS,
   sanitizeProjectName,
   type ProjectMeta,
   type ProjectSettings,
@@ -43,17 +44,26 @@ export type UseProjectsResult = {
   currentName: string | null;
   status: ProjectStatus;
   saveError: string | null;
+  actionError: string | null;
+  notice: string | null;
   storageAvailable: boolean;
   open: (id: string) => Promise<void>;
   createNew: () => Promise<void>;
   rename: (id: string, name: string) => Promise<void>;
   duplicate: (id: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
+  dismissActionError: () => void;
+  dismissNotice: () => void;
 };
 
 function projectErrorMessage(error: unknown): string {
   if (error instanceof Error && error.message.length > 0) return error.message;
   return "The browser storage operation failed.";
+}
+
+function pruneNotice(count: number): string {
+  const projects = count === 1 ? "project" : "projects";
+  return `Removed the ${count} oldest ${projects} to stay under the limit of ${MAX_PROJECTS}.`;
 }
 
 function layerDataMap(
@@ -116,6 +126,8 @@ export function useProjects({
   const [currentName, setCurrentName] = useState<string | null>(null);
   const [status, setStatusState] = useState<ProjectStatus>("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [storageAvailable, setStorageAvailable] = useState(true);
 
   // Latest values for async work queued on the promise chain.
@@ -139,6 +151,25 @@ export function useProjects({
   const setStatus = useCallback((next: ProjectStatus) => {
     statusRef.current = next;
     setStatusState(next);
+  }, []);
+
+  const dismissActionError = useCallback(() => setActionError(null), []);
+  const dismissNotice = useCallback(() => setNotice(null), []);
+
+  // Same comparison the autosave effect uses, but against the latest editor
+  // values queued on the promise chain.
+  const hasUnsavedChanges = useCallback((): boolean => {
+    const { layers: currentLayers, settings: currentSettings } =
+      latestRef.current;
+    if (currentIdRef.current === null && currentLayers.length === 0) {
+      return false;
+    }
+
+    return (
+      changedLayerIds(lastSavedRef.current, currentLayers).size > 0 ||
+      lastStructureRef.current !== structureSignature(currentLayers) ||
+      lastSettingsRef.current !== settingsSignature(currentSettings)
+    );
   }, []);
 
   const enqueue = useCallback(<T,>(task: () => Promise<T>): Promise<T> => {
@@ -216,16 +247,25 @@ export function useProjects({
       setSaveError(null);
       setStatus("saved");
       setStorageAvailable(isStorageAvailable());
-
-      await pruneProjects(id);
-      const list = await listProjects();
-      setProjects(list);
     } catch (error) {
       setStatus("failed");
       setSaveError(projectErrorMessage(error));
       setStorageAvailable(isStorageAvailable());
+      return;
     } finally {
       savingRef.current = false;
+    }
+
+    // Pruning and listing run after the save succeeded: their failure is an
+    // action error, not a save failure.
+    try {
+      const pruned = await pruneProjects(id);
+      if (pruned > 0) setNotice(pruneNotice(pruned));
+      const list = await listProjects();
+      setProjects(list);
+    } catch (error) {
+      setActionError(projectErrorMessage(error));
+      setStorageAvailable(isStorageAvailable());
     }
   }, [setStatus]);
 
@@ -261,8 +301,7 @@ export function useProjects({
       try {
         const loaded = await loadProject(id);
         if (!loaded) {
-          setStatus("failed");
-          setSaveError("The saved project could not be found.");
+          setActionError("The saved project could not be found.");
           return;
         }
 
@@ -281,37 +320,55 @@ export function useProjects({
 
         latestRef.current.onOpen({ layers: nextLayers, settings: nextSettings });
       } catch (error) {
-        setStatus("failed");
-        setSaveError(projectErrorMessage(error));
+        setActionError(projectErrorMessage(error));
         setStorageAvailable(isStorageAvailable());
       }
     },
-    [setStatus],
+    [],
   );
 
   const open = useCallback(
     (id: string): Promise<void> => {
       if (latestRef.current.busy) return Promise.resolve();
       return enqueue(async () => {
+        setActionError(null);
         await flushPendingSaveNow();
+        if (
+          hasUnsavedChanges() &&
+          !window.confirm(
+            "Your latest changes could not be saved. Discard them and continue?",
+          )
+        ) {
+          return;
+        }
         await loadAndOpen(id);
       });
     },
-    [enqueue, flushPendingSaveNow, loadAndOpen],
+    [enqueue, flushPendingSaveNow, hasUnsavedChanges, loadAndOpen],
   );
 
   const createNew = useCallback((): Promise<void> => {
     if (latestRef.current.busy) return Promise.resolve();
     return enqueue(async () => {
+      setActionError(null);
       await flushPendingSaveNow();
+      if (
+        hasUnsavedChanges() &&
+        !window.confirm(
+          "Your latest changes could not be saved. Discard them and continue?",
+        )
+      ) {
+        return;
+      }
       clearEditorState();
     });
-  }, [enqueue, flushPendingSaveNow, clearEditorState]);
+  }, [enqueue, flushPendingSaveNow, hasUnsavedChanges, clearEditorState]);
 
   const rename = useCallback(
     (id: string, name: string): Promise<void> => {
       if (latestRef.current.busy) return Promise.resolve();
       return enqueue(async () => {
+        setActionError(null);
         try {
           const safeName = sanitizeProjectName(name);
           if (!safeName) {
@@ -328,19 +385,19 @@ export function useProjects({
           setProjects(list);
           setStorageAvailable(isStorageAvailable());
         } catch (error) {
-          setStatus("failed");
-          setSaveError(projectErrorMessage(error));
+          setActionError(projectErrorMessage(error));
           setStorageAvailable(isStorageAvailable());
         }
       });
     },
-    [enqueue, setStatus],
+    [enqueue],
   );
 
   const duplicate = useCallback(
     (id: string): Promise<void> => {
       if (latestRef.current.busy) return Promise.resolve();
       return enqueue(async () => {
+        setActionError(null);
         await flushPendingSaveNow();
         try {
           await duplicateProject(id, crypto.randomUUID());
@@ -348,21 +405,30 @@ export function useProjects({
           setProjects(list);
           setStorageAvailable(isStorageAvailable());
         } catch (error) {
-          setStatus("failed");
-          setSaveError(projectErrorMessage(error));
+          setActionError(projectErrorMessage(error));
           setStorageAvailable(isStorageAvailable());
         }
       });
     },
-    [enqueue, flushPendingSaveNow, setStatus],
+    [enqueue, flushPendingSaveNow],
   );
 
   const remove = useCallback(
     (id: string): Promise<void> => {
       if (latestRef.current.busy) return Promise.resolve();
       return enqueue(async () => {
+        setActionError(null);
         await flushPendingSaveNow();
         const deletingCurrent = currentIdRef.current === id;
+        if (
+          deletingCurrent &&
+          hasUnsavedChanges() &&
+          !window.confirm(
+            "Your latest changes could not be saved. Discard them and continue?",
+          )
+        ) {
+          return;
+        }
         try {
           await deleteProject(id);
           const list = await listProjects();
@@ -370,40 +436,45 @@ export function useProjects({
           setStorageAvailable(isStorageAvailable());
           if (deletingCurrent) clearEditorState();
         } catch (error) {
-          setStatus("failed");
-          setSaveError(projectErrorMessage(error));
+          setActionError(projectErrorMessage(error));
           setStorageAvailable(isStorageAvailable());
         }
       });
     },
-    [enqueue, flushPendingSaveNow, clearEditorState, setStatus],
+    [enqueue, flushPendingSaveNow, hasUnsavedChanges, clearEditorState],
   );
 
   // Load the list once, then reopen the project remembered in localStorage.
   useEffect(() => {
     let cancelled = false;
     void enqueue(async () => {
+      setActionError(null);
       setStorageAvailable(isStorageAvailable());
       try {
         const list = await listProjects();
         if (cancelled) return;
         setProjects(list);
 
+        // Do not overwrite work the user started while the list was loading.
         const lastId = readLastProjectId();
-        if (lastId && list.some((project) => project.id === lastId)) {
+        if (
+          lastId &&
+          list.some((project) => project.id === lastId) &&
+          latestRef.current.layers.length === 0 &&
+          !dirtyRef.current
+        ) {
           await loadAndOpen(lastId);
         }
       } catch (error) {
         if (cancelled) return;
-        setStatus("failed");
-        setSaveError(projectErrorMessage(error));
+        setActionError(projectErrorMessage(error));
         setStorageAvailable(isStorageAvailable());
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [enqueue, loadAndOpen, setStatus]);
+  }, [enqueue, loadAndOpen]);
 
   // Autosave: debounce editor changes, then enqueue a save.
   useEffect(() => {
@@ -465,11 +536,15 @@ export function useProjects({
     currentName,
     status,
     saveError,
+    actionError,
+    notice,
     storageAvailable,
     open,
     createNew,
     rename,
     duplicate,
     remove,
+    dismissActionError,
+    dismissNotice,
   };
 }
