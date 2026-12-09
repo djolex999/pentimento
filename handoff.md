@@ -20,8 +20,8 @@ Real-photo wrap test done 2026-12-09 on Kie (script `/private/tmp/claude-501/s/4
 
 ## Next session: start here
 
-1. After the phase E PR is merged: one real Google call per new op to confirm the request shape (user supplies the key inline), then phase F (upscale, 8K, wide ratios) from `docs/specs/designer-workflow.md`.
+1. After the phase E PR is merged: one real Google call per new op to confirm the request shape (user supplies the key inline), then phase F (upscale to 2K and 4K, wide ratios; 8K is not wanted) from `docs/specs/designer-workflow.md`.
 2. Untested: the same edit on Google, a camera photo, the relight/shadows/change-text presets, resize-failure fallback, reference removal, two tabs.
-3. Also open: `core` package plus TypeScript MCP server spec; phase F (upscale, 8K, wide ratios); LinkedIn post (final text only in an earlier conversation).
+3. Also open: `core` package plus TypeScript MCP server spec; phase F (upscale to 2K and 4K, wide ratios); LinkedIn post (final text only in an earlier conversation).
 
 dsworker lessons: put failure-path behaviour in the spec explicitly (every task but the pure-server one needed a fix round); check where a named thing really lives (tool rail is `components/ToolRail.tsx`); run fix rounds from the previous worktree (they land in `.worktrees/.worktrees/<name>`); fix a one-condition slip by hand.
