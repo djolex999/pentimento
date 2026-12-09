@@ -178,6 +178,27 @@ function loadImageDimensions(
   });
 }
 
+async function measureStretch(
+  layer: LayerItem,
+  image: Nb3Image,
+): Promise<number | null> {
+  try {
+    const returned = await loadImageDimensions(
+      `data:${image.mime};base64,${image.data}`,
+    );
+    if (returned.width < 1 || returned.height < 1) return null;
+    const layerRatio = layer.width / layer.height;
+    const returnedRatio = returned.width / returned.height;
+    return (
+      Math.max(layerRatio, returnedRatio) /
+        Math.min(layerRatio, returnedRatio) -
+      1
+    );
+  } catch {
+    return null;
+  }
+}
+
 function useLayerImage(mime: string, data: string): HTMLImageElement | null {
   const [image, setImage] = useState<HTMLImageElement | null>(null);
 
@@ -275,6 +296,7 @@ export function Editor() {
   const [references, setReferences] = useState<ReferenceImage[]>([]);
   const [editNote, setEditNote] = useState<string | null>(null);
   const [cutoutNote, setCutoutNote] = useState<string | null>(null);
+  const [mapNote, setMapNote] = useState<string | null>(null);
 
   const stageRef = useRef<Konva.Stage | null>(null);
   const drawingRef = useRef(false);
@@ -306,6 +328,7 @@ export function Editor() {
     setReferences([]);
     setEditNote(null);
     setCutoutNote(null);
+    setMapNote(null);
     setStrokes([]);
     setMaskMode(false);
     setError(null);
@@ -506,6 +529,7 @@ export function Editor() {
     images: Nb3Image[],
     baseName: string,
     names?: string[],
+    keepSelection = false,
   ) {
     const created: LayerItem[] = [];
     const offset = layers.length;
@@ -535,8 +559,10 @@ export function Editor() {
     }
 
     setLayers((current) => [...current, ...created]);
-    const last = created[created.length - 1];
-    if (last) setSelectedId(last.id);
+    if (!keepSelection) {
+      const last = created[created.length - 1];
+      if (last) setSelectedId(last.id);
+    }
   }
 
   async function handleUpload(file: File) {
@@ -1016,7 +1042,10 @@ export function Editor() {
 
       const resized: Nb3Image[] = [];
       let resizeFailures = 0;
-      for (const image of images) {
+      let firstResizeFailed = false;
+      for (let index = 0; index < images.length; index += 1) {
+        const image = images[index];
+        if (!image) continue;
         try {
           resized.push(
             await resizeImageTo(
@@ -1028,10 +1057,17 @@ export function Editor() {
         } catch {
           resized.push(image);
           resizeFailures += 1;
+          if (index === 0) firstResizeFailed = true;
         }
       }
 
       await addImagesAsLayers(resized, "Cutout", objects);
+
+      const first = images[0];
+      const stretch =
+        first && !firstResizeFailed
+          ? await measureStretch(selectedLayer, first)
+          : null;
 
       const notes: string[] = [];
       if (images.length !== objects.length) {
@@ -1042,6 +1078,13 @@ export function Editor() {
       if (resizeFailures > 0) {
         notes.push(
           `${resizeFailures} result(s) could not be resized and were added at their original size.`,
+        );
+      }
+      if (stretch !== null && stretch > 0.02) {
+        notes.push(
+          `The results were resized to fit the layer and stretched by ${(
+            stretch * 100
+          ).toFixed(1)}%, so they may not line up exactly.`,
         );
       }
       setCutoutNote(notes.length > 0 ? notes.join(" ") : null);
@@ -1061,6 +1104,7 @@ export function Editor() {
 
     setError(null);
     setSvgDownload(null);
+    setMapNote(null);
     setPending(kind);
 
     const name = kind === "depth" ? "Depth map" : "Normals map";
@@ -1086,6 +1130,7 @@ export function Editor() {
       }
 
       let result: Nb3Image = first;
+      let resizeFailed = false;
       try {
         result = await resizeImageTo(
           first,
@@ -1093,10 +1138,21 @@ export function Editor() {
           selectedLayer.height,
         );
       } catch {
+        resizeFailed = true;
         // Keep the original: a paid result is never discarded.
       }
 
-      await addImagesAsLayers([result], name, [name]);
+      const stretch = resizeFailed
+        ? null
+        : await measureStretch(selectedLayer, first);
+      await addImagesAsLayers([result], name, [name], true);
+      setMapNote(
+        stretch !== null && stretch > 0.02
+          ? `The results were resized to fit the layer and stretched by ${(
+              stretch * 100
+            ).toFixed(1)}%, so they may not line up exactly.`
+          : null,
+      );
     } catch (mapError) {
       setError(errorMessage(mapError));
     } finally {
@@ -1478,6 +1534,11 @@ export function Editor() {
               onDepth={() => void handleMap("depth")}
               onNormals={() => void handleMap("normals")}
             />
+            {mapNote ? (
+              <p role="status" className="text-meta leading-snug text-faint">
+                {mapNote}
+              </p>
+            ) : null}
 
             <AnalysisPanel
               analysis={analysis}
