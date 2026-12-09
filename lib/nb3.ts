@@ -17,15 +17,39 @@ export type Nb3Request = {
   thinking?: "minimal" | "medium" | "high";
 };
 
-export type Nb3Result = { images: Nb3Image[] };
+export type Nb3Usage = {
+  input: number;
+  output: number;
+  thoughts: number;
+  total: number;
+};
+
+export type Nb3Result = { images: Nb3Image[]; usage: Nb3Usage | null };
 
 type ContentBlock = { type: string; data?: string; mime_type?: string };
 type Step = { type: string; content?: ContentBlock[] };
+type RawUsage = {
+  total_input_tokens?: number;
+  total_output_tokens?: number;
+  total_thought_tokens?: number;
+  total_tokens?: number;
+};
+type RawInteraction = { steps?: Step[]; usage?: RawUsage };
+
+function toUsage(raw: RawUsage | undefined): Nb3Usage | null {
+  if (!raw || typeof raw.total_tokens !== "number") return null;
+  return {
+    input: raw.total_input_tokens ?? 0,
+    output: raw.total_output_tokens ?? 0,
+    thoughts: raw.total_thought_tokens ?? 0,
+    total: raw.total_tokens,
+  };
+}
 
 // shortcut: `interactions` is v1beta and may not be in the SDK typings yet; cast to a minimal shape. Replace with SDK types once they ship.
 type InteractionsClient = {
   interactions: {
-    create(body: Record<string, unknown>): Promise<{ steps?: Step[] }>;
+    create(body: Record<string, unknown>): Promise<RawInteraction>;
   };
 };
 
@@ -132,7 +156,7 @@ export function buildBody(req: Nb3Request): Record<string, unknown> {
 }
 
 export async function runNb3(req: Nb3Request): Promise<Nb3Result> {
-  let interaction: { steps?: Step[] };
+  let interaction: RawInteraction;
   try {
     interaction = await client().interactions.create(buildBody(req));
   } catch (e) {
@@ -151,5 +175,5 @@ export async function runNb3(req: Nb3Request): Promise<Nb3Result> {
     }
   }
   if (images.length === 0) throw new Nb3Error("Model returned no images", 502);
-  return { images };
+  return { images, usage: toUsage(interaction.usage) };
 }

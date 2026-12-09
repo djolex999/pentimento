@@ -18,6 +18,7 @@ import {
   Line,
   Stage,
 } from "react-konva";
+import { AnalysisPanel } from "@/components/AnalysisPanel";
 import { BusyOverlay } from "@/components/BusyOverlay";
 import {
   AlertIcon,
@@ -29,10 +30,16 @@ import {
 import { checkerboardStyle } from "@/components/checkerboard";
 import { LayerPanel, type LayerItem } from "@/components/LayerPanel";
 import { Segmented } from "@/components/Segmented";
+import type { Analysis } from "@/lib/analyze";
+import { estimateCostUsd, formatUsd } from "@/lib/cost";
+import { requestAnalysis } from "@/lib/analyze-client";
+import { checkSplit, type SplitCheck } from "@/lib/split-check";
 import { ToolRail } from "@/components/ToolRail";
 import {
   requestNb3,
   type Nb3Image,
+  type Nb3Request,
+  type Nb3Usage,
   type Nb3ImageSize,
   type Nb3Thinking,
 } from "@/lib/nb3-client";
@@ -229,6 +236,12 @@ export function Editor() {
   const [strokes, setStrokes] = useState<MaskStroke[]>([]);
   const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
   const [pending, setPending] = useState<BusyAction | null>(null);
+  const [lastUsage, setLastUsage] = useState<Nb3Usage | null>(null);
+  const [sessionCostUsd, setSessionCostUsd] = useState(0);
+  const [analysis, setAnalysis] = useState<Analysis | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [splitCheck, setSplitCheck] = useState<SplitCheck | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [svgDownload, setSvgDownload] = useState<Nb3Image | null>(null);
 
@@ -345,6 +358,34 @@ export function Editor() {
 
   function endStroke() {
     drawingRef.current = false;
+  }
+
+  async function requestWithUsage(body: Nb3Request): Promise<Nb3Image[]> {
+    const response = await requestNb3(body);
+    setLastUsage(response.usage);
+    if (response.usage) {
+      const cost = estimateCostUsd(response.usage);
+      setSessionCostUsd((total) => total + cost);
+    }
+    return response.images;
+  }
+
+  async function handleAnalyze() {
+    const target = selectedLayer ?? layers[0];
+    if (!target || analyzing) return;
+    setAnalyzing(true);
+    setAnalysisError(null);
+    try {
+      const response = await requestAnalysis(
+        toApiImage(target),
+        prompt.trim() || undefined,
+      );
+      setAnalysis(response.analysis);
+    } catch (analyzeError) {
+      setAnalysisError(errorMessage(analyzeError));
+    } finally {
+      setAnalyzing(false);
+    }
   }
 
   async function addImagesAsLayers(images: Nb3Image[], baseName: string) {
@@ -527,10 +568,11 @@ export function Editor() {
 
     setError(null);
     setSvgDownload(null);
+    setSplitCheck(null);
     setPending("layers");
 
     try {
-      const images = await requestNb3({
+      const images = await requestWithUsage({
         op: "layers",
         prompt: text,
         image: toApiImage(selectedLayer),
@@ -539,6 +581,18 @@ export function Editor() {
         thinking,
       });
       await addImagesAsLayers(images, "Split layer");
+      // The check is advisory: if it cannot run, the split still stands.
+      setSplitCheck(
+        await checkSplit(
+          {
+            mime: selectedLayer.mime,
+            data: selectedLayer.data,
+            width: selectedLayer.width,
+            height: selectedLayer.height,
+          },
+          images,
+        ).catch(() => null),
+      );
     } catch (generateError) {
       setError(errorMessage(generateError));
     } finally {
@@ -559,7 +613,7 @@ export function Editor() {
     setPending("transparent");
 
     try {
-      const images = await requestNb3({
+      const images = await requestWithUsage({
         op: "transparent",
         prompt: text,
         imageSize,
@@ -586,7 +640,7 @@ export function Editor() {
     setPending("svg");
 
     try {
-      const images = await requestNb3({
+      const images = await requestWithUsage({
         op: "svg",
         prompt: text,
         imageSize,
@@ -645,7 +699,7 @@ export function Editor() {
         return;
       }
 
-      const images = await requestNb3({
+      const images = await requestWithUsage({
         op: "mask",
         prompt: text,
         image: toApiImage(selectedLayer),
@@ -967,6 +1021,21 @@ export function Editor() {
               </p>
             </div>
 
+            <AnalysisPanel
+              analysis={analysis}
+              loading={analyzing}
+              error={analysisError}
+              hasImage={layers.length > 0}
+              hasPrompt={prompt.trim().length > 0}
+              check={splitCheck}
+              onAnalyze={handleAnalyze}
+              onUsePlan={(plan, count) => {
+                setPrompt(plan);
+                setLayerCount(count);
+              }}
+              onUseEnhanced={setPrompt}
+            />
+
             <Segmented
               legend="Image size"
               name="image-size"
@@ -981,6 +1050,10 @@ export function Editor() {
               options={THINKING_OPTIONS}
               onChange={setThinking}
             />
+            <p className="-mt-2 text-xs text-faint">
+              Split always uses high thinking. The other tools follow this
+              setting.
+            </p>
             <Segmented
               legend="Split parts"
               name="split-parts"
@@ -1042,6 +1115,19 @@ export function Editor() {
         {maskMode ? (
           <span className="text-danger">
             Mask · {strokes.length} {strokes.length === 1 ? "stroke" : "strokes"}
+          </span>
+        ) : null}
+        {lastUsage ? (
+          <span
+            title={`Input ${lastUsage.input.toLocaleString()} · Output ${lastUsage.output.toLocaleString()} · Thinking ${lastUsage.thoughts.toLocaleString()}`}
+          >
+            Last run {lastUsage.total.toLocaleString()} tokens · ≈
+            {formatUsd(estimateCostUsd(lastUsage))}
+          </span>
+        ) : null}
+        {sessionCostUsd > 0 ? (
+          <span title="Estimated from published token rates; check Google's billing page for the real figure.">
+            Session ≈{formatUsd(sessionCostUsd)}
           </span>
         ) : null}
         <span className="ml-auto hidden text-faint md:inline">

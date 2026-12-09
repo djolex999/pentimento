@@ -1,0 +1,20 @@
+// shortcut: rates are Picsart's published rates for this model, not Google's own
+// price list. Image output $30/M, thinking (text) $7.50/M, input $1.50/M.
+// Verify against Google's pricing page before relying on it.
+const USD_PER_TOKEN = { input: 1.5e-6, imageOutput: 30e-6, thoughts: 7.5e-6 };
+
+export function estimateCostUsd(usage: {
+  input: number;
+  output: number;
+  thoughts: number;
+}): number {
+  return (
+    usage.input * USD_PER_TOKEN.input +
+    usage.output * USD_PER_TOKEN.imageOutput +
+    usage.thoughts * USD_PER_TOKEN.thoughts
+  );
+}
+
+export function formatUsd(value: number): string {
+  return value < 0.1 ? `$${value.toFixed(3)}` : `$${value.toFixed(2)}`;
+}

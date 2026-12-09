@@ -2,6 +2,15 @@ export type Nb3Op = "layers" | "transparent" | "svg" | "mask";
 
 export type Nb3Image = { mime: string; data: string };
 
+export type Nb3Usage = {
+  input: number;
+  output: number;
+  thoughts: number;
+  total: number;
+};
+
+export type Nb3Response = { images: Nb3Image[]; usage: Nb3Usage | null };
+
 export type Nb3ImageSize = "1K" | "2K" | "4K" | "8K";
 
 export type Nb3Thinking = "minimal" | "medium" | "high";
@@ -41,13 +50,27 @@ function toImage(value: unknown): Nb3Image | null {
   return { mime, data: stripDataUrl(data) };
 }
 
+function toUsage(value: unknown): Nb3Usage | null {
+  if (!isRecord(value)) return null;
+  const { input, output, thoughts, total } = value;
+  if (
+    typeof input !== "number" ||
+    typeof output !== "number" ||
+    typeof thoughts !== "number" ||
+    typeof total !== "number"
+  ) {
+    return null;
+  }
+  return { input, output, thoughts, total };
+}
+
 function errorText(payload: unknown): string | null {
   if (!isRecord(payload)) return null;
   const message = payload.error;
   return typeof message === "string" && message.trim() ? message : null;
 }
 
-export async function requestNb3(body: Nb3Request): Promise<Nb3Image[]> {
+export async function requestNb3(body: Nb3Request): Promise<Nb3Response> {
   let response: Response;
   try {
     response = await fetch("/api/nb3", {
@@ -109,5 +132,5 @@ export async function requestNb3(body: Nb3Request): Promise<Nb3Image[]> {
     }
     images.push(image);
   }
-  return images;
+  return { images, usage: toUsage(payload.usage) };
 }
