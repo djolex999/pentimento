@@ -17,8 +17,11 @@ A browser-based image editor that splits one picture into registered layers, pow
 - **Create SVG.** Ask for a layered SVG with named layers, plus a PNG preview.
 - **Mask edit.** Paint over the area you want to change and describe the change. Pixels outside the mask are left alone.
 - **Layer panel.** Show or hide, reorder, select and delete layers, then work on any one of them.
+- **Image check.** One cheap Gemini text call looks at the selected layer and lists what could go wrong in a split (a foreground object hiding part of a subject, glass, fine hair or fur). It suggests a layer plan and layer count, and rewrites your prompt in that style if you typed one. You apply either with one click.
+- **Split check.** After every split, the layers are stacked and compared with the original. If they differ a lot, the panel says "worth a look" and how many areas differ. It is a hint, not proof of damage.
+- **Cost display.** The status bar shows the tokens and estimated cost of the last run, and a total for the session.
 
-Image size can be set to 1K, 2K or 4K, and the model's thinking level to minimal, medium or high.
+Image size can be set to 1K, 2K or 4K, and the model's thinking level to minimal, medium or high. Split always runs with high thinking.
 
 ## Getting started
 
@@ -43,6 +46,16 @@ npm run dev
 
 The key is only read on the server, in `app/api/nb3/route.ts` through `lib/nb3.ts`. It is never sent to the browser.
 
+### Optional settings
+
+| Variable | Effect |
+|---|---|
+| `ANALYZER_MODEL` | Gemini text model for the image check. Defaults to `gemini-3.5-flash`. |
+| `NB3_PROVIDER` | Set to `kie` to send the transparent and split operations to [Kie.ai](https://kie.ai) instead of Google. Mask edit and SVG always use Google. |
+| `KIE_API_KEY` | Your Kie.ai key. Needed only when `NB3_PROVIDER=kie`. |
+
+Kie lists the same model at lower prices. It has no mask edit, SVG output or thinking setting, and it chooses the number of layers itself. Split on Kie is billed per returned layer.
+
 ## How it works
 
 ```
@@ -50,16 +63,22 @@ Browser (Konva canvas, layer panel)
    |  POST /api/nb3  { op, prompt, image?, mask?, ... }
    v
 Next.js route  ->  lib/nb3.ts  ->  Gemini Interactions API (v1beta, gemini-nano-banana-3)
-   |
+   |            \->  lib/kie.ts  ->  Kie.ai (only when NB3_PROVIDER=kie)
    v
-{ images: [{ mime, data }] }   base64 images, added back as layers
+{ images: [{ mime, data }], usage?, costUsd? }   base64 images, added back as layers
+
+Browser  --POST /api/analyze { image, prompt? }-->  lib/analyze.ts  -->  Gemini text model
 ```
 
 | Path | Role |
 |---|---|
 | `app/api/nb3/route.ts` | Validates the request and returns the images or an error |
 | `lib/nb3.ts` | Builds the Gemini request for each operation and reads the response |
+| `lib/kie.ts` | Optional Kie.ai backend: upload, create task, poll, download |
 | `lib/nb3-client.ts` | Browser-side request helper with error handling |
+| `app/api/analyze/route.ts`, `lib/analyze.ts` | Image check: structured analysis and prompt rewrite |
+| `lib/grid-diff.ts`, `lib/split-check.ts` | Compare split layers with the original on an 8x8 grid |
+| `lib/cost.ts` | Estimated cost from token usage |
 | `lib/mask.ts` | Turns brush strokes into a strict black and white PNG at the layer's original size |
 | `components/` | Editor shell, tool rail, layer panel and canvas overlays |
 
@@ -67,12 +86,14 @@ The four operations map to Gemini features like this: `transparent` uses `respon
 
 ## Things to know
 
-- **Cost and privacy.** Every generation is a paid Gemini API call, and the images you upload are sent to Google through your server. Check Google's current pricing before heavy use.
+- **Cost and privacy.** Every generation is a paid API call, and the images you upload are sent to Google (or to Kie.ai if you turn that on) through your server. The cost shown in the status bar is an estimate from published token rates and resets when you reload; the provider's billing page is the real figure. A split returns several images, so it costs several times a single image.
+- **Occlusion is the hard case.** When something in front hides part of a subject, such as grass over paws, the model has to invent the hidden part. The image check warns about this and suggests giving the front object its own layer, but it cannot prevent the redraw.
+- **Long requests.** The server waits for the model inside one request. That is fine locally; on a host with a short function time limit a large split can time out.
 - **Generations are slow.** Expect roughly 10 to 60 seconds per call, longer at higher sizes and thinking levels.
 - **Layered SVG is only partly vector.** Some elements come back as embedded raster images, and text may reference a web font.
 - **Mask edits have input limits.** Google requires the base image to be at least 512x512, within its 2K budget and no wider than 8:1.
 - **Layers are regenerated, not cropped.** The model redraws each element, so fine detail can differ slightly from the original.
-- **No automated tests yet.** The project was verified by hand against the live API and in the browser.
+- **Few automated tests.** There are small assert-based checks for the diff, cost and Kie request code (`node --experimental-strip-types scripts/<name>.check.mjs`). The rest was verified by hand against the live APIs and in the browser.
 
 ## Development
 
@@ -80,6 +101,9 @@ The four operations map to Gemini features like this: `transparent` uses `respon
 npm run lint
 npx tsc --noEmit
 npm run build
+node --experimental-strip-types scripts/grid-diff.check.mjs
+node --experimental-strip-types scripts/cost.check.mjs
+node --experimental-strip-types scripts/kie.check.mjs
 ```
 
 Built with Next.js (App Router), React, TypeScript, Tailwind CSS and react-konva.
