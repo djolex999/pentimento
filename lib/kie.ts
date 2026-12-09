@@ -4,7 +4,7 @@ import {
   type Nb3Image,
   type Nb3Request,
   type Nb3Result,
-} from "@/lib/nb3";
+} from "./nb3";
 
 const UPLOAD_URL = "https://kieai.redpandaai.co/api/file-base64-upload";
 const CREATE_TASK_URL = "https://api.kie.ai/api/v1/jobs/createTask";
