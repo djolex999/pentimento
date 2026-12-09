@@ -2,11 +2,11 @@
 
 ## Where we left off
 
-Pentimento (formerly NB3 Layer Editor) has a finished dark, creative-tool UI: app shell, periwinkle accent, sepia selected-layer bar, logo and credit line. Behaviour and the API contract are unchanged. The folder was renamed from nb3-editor to pentimento while we worked; commit 41d05cc ("Prepare for open source") came from another session. DESIGN.md is committed.
+Pentimento has a finished dark creative-tool UI (periwinkle accent, sepia selected-layer bar, logo and credit line). Behaviour and the API contract are unchanged. Private repo djolex999/pentimento is live; PR #1 (design token drift fixes) was squash-merged into main as a7be5ba and its branch deleted. DESIGN.md lists three small open drift items.
 
 ## In flight
 
-- Nothing uncommitted except this note. Remote origin is the private repo djolex999/pentimento (main pushed).
+- Nothing uncommitted.
 
 ## Blockers
 
@@ -14,4 +14,4 @@ Pentimento (formerly NB3 Layer Editor) has a finished dark, creative-tool UI: ap
 
 ## Next session: start here
 
-Fix the DESIGN.md drift items on a branch and open the first PR into main. Read DESIGN.md before any UI change.
+Read DESIGN.md before any UI change. Then verify Create SVG end to end, the V/B shortcuts and drag-and-drop in the browser, and which of app/icon.png and app/favicon.ico shows as the tab icon.

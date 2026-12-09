@@ -2,7 +2,6 @@
 
 ## Now
 
-- [ ] Open a PR: main already contains the redesign, so branch off with a new change (e.g. the DESIGN.md drift fixes) and PR into main.
 
 ## Next
 
@@ -13,7 +12,7 @@
 
 ## Done
 
-- [x] Fixed DESIGN.md drift (shared checkerboard, MASK_COLOR, text-ui/meta/micro tokens) on branch design/token-drift-fixes.
+- [x] Fixed DESIGN.md drift (shared checkerboard, MASK_COLOR, text-ui/meta/micro tokens) in PR #1 (squash-merged to main as a7be5ba).
 - [x] Created private GitHub repo djolex999/pentimento, added origin, pushed main (9bba81b).
 - [x] Redesign UI as a dark app shell (7ae337d): top bar, tool rail, canvas, inspector, status bar, tablet drawer.
 - [x] Rebrand to Pentimento (1067eee): logo, periwinkle accent, sepia selected-layer bar, credit line "Logo designed by Nano Banana 3".
