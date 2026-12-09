@@ -227,6 +227,11 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
     };
     editNote?: { ratio: string; stretch: number };
   }): Promise<ToolResult> {
+    // Resolve (and path-guard) the output folder BEFORE spending anything:
+    // a bad outputDir must fail without a paid provider call.
+    const outDir = await deps.guard.resolveOutputDir(
+      options.outputDir ?? deps.defaultOutDir,
+    );
     const estimate = estimateOpCostUsd(options.cost);
     const allowed = deps.budget.check(estimate);
     if (!allowed.ok) {
@@ -268,9 +273,6 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
       };
     });
 
-    const outDir = await deps.guard.resolveOutputDir(
-      options.outputDir ?? deps.defaultOutDir,
-    );
     const written: {
       filePath: string;
       width: number;

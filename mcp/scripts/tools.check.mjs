@@ -456,6 +456,21 @@ try {
   // --- budget ---------------------------------------------------------------
 
   {
+    const harness = makeHarness();
+    const badOut = path.join(outside, "should-not-exist");
+    const result = await call(harness, "pentimento_split", {
+      path: inputPath,
+      prompt: "split it",
+      outputDir: badOut,
+    });
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /outside the allowed folders/);
+    assert.equal(harness.calls.length, 0, "a bad outputDir must not reach the paid runner");
+    assert.equal(harness.budget.spent(), 0);
+    await assert.rejects(fs.stat(badOut), "a bad outputDir must not be created");
+  }
+
+  {
     const harness = makeHarness({ cap: 0.0001 });
     const result = await call(harness, "pentimento_split", {
       path: inputPath,
