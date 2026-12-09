@@ -44,3 +44,6 @@ next-env.d.ts
 # dsworker
 .dsworker-log.md
 .dsworker/
+
+# browser tool output
+.playwright-mcp/
