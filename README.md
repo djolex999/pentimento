@@ -77,16 +77,52 @@ Transparent background and Split then go through Kie. Mask edit and SVG still us
 
 ## How it works
 
-```
-Browser (Konva canvas, layer panel)
-   |  POST /api/nb3  { op, prompt, image?, mask?, ... }
-   v
-Next.js route  ->  lib/nb3.ts  ->  Gemini Interactions API (v1beta, gemini-nano-banana-3)
-   |            \->  lib/kie.ts  ->  Kie.ai (only when NB3_PROVIDER=kie)
-   v
-{ images: [{ mime, data }], usage?, costUsd? }   base64 images, added back as layers
+The browser never talks to Google or Kie directly. It calls two API routes on your own server, which hold the keys and pick the provider.
 
-Browser  --POST /api/analyze { image, prompt? }-->  lib/analyze.ts  -->  Gemini text model
+```mermaid
+flowchart LR
+  subgraph Browser["Browser"]
+    UI["Konva canvas, layer panel,<br/>presets, export"]
+    CHK["Split check and<br/>cost estimate"]
+  end
+  subgraph Server["Next.js API routes - keys stay here"]
+    NB3["/api/nb3<br/>lib/nb3.ts or lib/kie.ts"]
+    ANA["/api/analyze<br/>lib/analyze.ts"]
+  end
+  UI -- "op, prompt, image, mask" --> NB3
+  UI -- "image, prompt" --> ANA
+  NB3 -- "default" --> G["Gemini Interactions API<br/>gemini-nano-banana-3"]
+  NB3 -. "NB3_PROVIDER=kie<br/>transparent and split only" .-> K["Kie.ai<br/>nano-banana-3"]
+  ANA --> GT["Gemini text model"]
+  NB3 -- "images, usage, costUsd" --> UI
+  ANA -- "summary, risks, layer plan" --> UI
+  UI --> CHK
+```
+
+What happens when you click Split:
+
+```mermaid
+sequenceDiagram
+  actor U as You
+  participant B as Browser
+  participant S as /api/nb3
+  participant P as Provider
+  U->>B: Click Split
+  B->>S: op layers, prompt, image, size
+  alt Gemini, the default
+    S->>P: Interactions API with high thinking
+    P-->>S: layer images and token usage
+  else Kie.ai
+    S->>P: upload the image, create a task
+    loop every 3 seconds until done
+      S->>P: poll the task status
+    end
+    P-->>S: result URLs and credits used
+    S->>P: download the layers
+  end
+  S-->>B: images plus usage or costUsd
+  B->>B: add layers, compare them with the original
+  B-->>U: layers, cost, and a "worth a look" hint
 ```
 
 | Path | Role |
