@@ -4,7 +4,7 @@
 
 # Pentimento
 
-A browser-based image editor that splits one picture into registered layers, powered by Google's Nano Banana 3 (`gemini-nano-banana-3`) model.
+A browser-based image editor that splits one picture into registered layers, powered by the Nano Banana 3 (`gemini-nano-banana-3`) model. It runs on Google's Gemini API, and transparent backgrounds and layer splits can also run through [Kie.ai](https://kie.ai), which is cheaper.
 
 *Pentimento* is the painter's term for an earlier layer that shows through the paint on top. That is what the app does with a flat image: it pulls the hidden layers back out.
 
@@ -28,12 +28,13 @@ The layers come from a real Nano Banana 3 split of an AI-generated photo, replay
 - **Image check.** One cheap Gemini text call looks at the selected layer and lists what could go wrong in a split (a foreground object hiding part of a subject, glass, fine hair or fur). It suggests a layer plan and layer count, and rewrites your prompt in that style if you typed one. You apply either with one click.
 - **Split check.** After every split, the layers are stacked and compared with the original. If they differ a lot, the panel says "worth a look" and how many areas differ. It is a hint, not proof of damage.
 - **Cost display.** The status bar shows the tokens and estimated cost of the last run, and a total for the session.
+- **Export.** Download all layers as a zip (one numbered PNG per layer, plus a `manifest.json` with size, names and visibility), or the visible layers flattened into one transparent PNG.
 
 Image size can be set to 1K, 2K or 4K, and the model's thinking level to minimal, medium or high. Split always runs with high thinking.
 
 ## Getting started
 
-You need Node.js 20 or later and a Gemini API key from [Google AI Studio](https://aistudio.google.com/).
+You need Node.js 20 or later and a Gemini API key from [Google AI Studio](https://aistudio.google.com/). A [Kie.ai](https://kie.ai) key is optional (see [Using Kie.ai](#using-kieai)).
 
 ```bash
 npm install
@@ -54,15 +55,24 @@ npm run dev
 
 The key is only read on the server, in `app/api/nb3/route.ts` through `lib/nb3.ts`. It is never sent to the browser.
 
+### Using Kie.ai
+
+Kie.ai serves the same model at lower prices. Add these to `.env.local` and restart the dev server:
+
+```
+NB3_PROVIDER=kie
+KIE_API_KEY=your-kie-key-here
+```
+
+Transparent background and Split then go through Kie. Mask edit and SVG still use Google, so keep `GEMINI_API_KEY` set. Kie has no mask edit, SVG or thinking setting, and it chooses the number of layers itself. Split on Kie is billed per returned layer.
+
 ### Optional settings
 
 | Variable | Effect |
 |---|---|
 | `ANALYZER_MODEL` | Gemini text model for the image check. Defaults to `gemini-3.5-flash`. |
-| `NB3_PROVIDER` | Set to `kie` to send the transparent and split operations to [Kie.ai](https://kie.ai) instead of Google. Mask edit and SVG always use Google. |
+| `NB3_PROVIDER` | Set to `kie` to send the transparent and split operations to Kie.ai instead of Google. See above. |
 | `KIE_API_KEY` | Your Kie.ai key. Needed only when `NB3_PROVIDER=kie`. |
-
-Kie lists the same model at lower prices. It has no mask edit, SVG output or thinking setting, and it chooses the number of layers itself. Split on Kie is billed per returned layer.
 
 ## How it works
 
@@ -87,6 +97,7 @@ Browser  --POST /api/analyze { image, prompt? }-->  lib/analyze.ts  -->  Gemini 
 | `app/api/analyze/route.ts`, `lib/analyze.ts` | Image check: structured analysis and prompt rewrite |
 | `lib/grid-diff.ts`, `lib/split-check.ts` | Compare split layers with the original on an 8x8 grid |
 | `lib/cost.ts` | Estimated cost from token usage |
+| `lib/zip.ts`, `lib/flatten.ts`, `components/ExportMenu.tsx` | Export: store-only zip writer, flattening, and the menu |
 | `lib/mask.ts` | Turns brush strokes into a strict black and white PNG at the layer's original size |
 | `components/` | Editor shell, tool rail, layer panel and canvas overlays |
 
@@ -112,6 +123,7 @@ npm run build
 node --experimental-strip-types scripts/grid-diff.check.mjs
 node --experimental-strip-types scripts/cost.check.mjs
 node --experimental-strip-types scripts/kie.check.mjs
+node --experimental-strip-types scripts/zip.check.mjs   # needs the unzip command
 ```
 
 Built with Next.js (App Router), React, TypeScript, Tailwind CSS and react-konva.
