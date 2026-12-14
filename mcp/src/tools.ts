@@ -403,9 +403,11 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
               "The model returned an SVG file that is not valid SVG",
             );
           }
-          if (/<script/i.test(text)) {
+          // Active content: a script element, an event-handler attribute
+          // (onload=, onclick=...) or a javascript: link.
+          if (/<script|\son[a-z]+\s*=|javascript:/i.test(text)) {
             throw new Error(
-              "The SVG contained a script element and was not written",
+              "The SVG contained active content (a script, an event handler or a javascript: link) and was not written",
             );
           }
           return { kind: "svg", image, bytes };
@@ -789,7 +791,7 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
       description:
         "Create an SVG from a text prompt with Nano Banana 3 (Google only; experimental: this op has never been run live). " +
         "Writes the SVG to the output folder and, when returned, a raster preview; optional aspectRatio must be one of the supported ratios. " +
-        "An SVG that is not valid or contains a script element is refused. " +
+        "An SVG that is not valid or contains active content (script, event handler, javascript: link) is refused. " +
         PROVIDER_COST_NOTE,
       inputSchema: z.object({
         prompt: z.string().min(1),

@@ -472,6 +472,34 @@ try {
     assert.deepEqual(await fs.readdir(dir), []);
   }
 
+  for (const bad of [
+    '<svg onload="alert(1)"></svg>',
+    '<svg><rect onClick = "x()"/></svg>',
+    '<svg><a href="JavaScript:alert(1)"><rect/></a></svg>',
+  ]) {
+    const harness = makeHarness({
+      result: {
+        images: [{ mime: "image/svg+xml", data: Buffer.from(bad).toString("base64") }],
+        usage: null,
+      },
+    });
+    const dir = uniqueOut("svg-active");
+    const result = await call(harness, "pentimento_svg", { prompt: "x", size: "2K", outputDir: dir });
+    assert.equal(result.isError, true, bad);
+    assert.match(textOf(result), /active content/);
+    assert.deepEqual(await fs.readdir(dir), [], "nothing may be written for " + bad);
+  }
+
+  // Harmless SVG text that merely contains "on" words must still pass.
+  {
+    const ok = '<svg><text>one million, location = home</text></svg>';
+    const harness = makeHarness({
+      result: { images: [{ mime: "image/svg+xml", data: Buffer.from(ok).toString("base64") }], usage: null },
+    });
+    const result = await call(harness, "pentimento_svg", { prompt: "x", size: "2K", outputDir: uniqueOut("svg-ok-words") });
+    assert.equal(result.isError, undefined, textOf(result));
+  }
+
   {
     const scriptSvg = '<svg><ScRiPt>alert(1)</ScRiPt></svg>';
     const harness = makeHarness({
@@ -495,7 +523,7 @@ try {
     assert.equal(result.isError, true);
     assert.equal(
       textOf(result),
-      "The SVG contained a script element and was not written",
+      "The SVG contained active content (a script, an event handler or a javascript: link) and was not written",
     );
     assert.deepEqual(
       await fs.readdir(dir),
