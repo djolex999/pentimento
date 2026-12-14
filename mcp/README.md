@@ -42,7 +42,7 @@ For Claude Code: `claude mcp add pentimento --env GEMINI_API_KEY=... --env PENTI
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | none | Google key. Needed for every tool unless Kie handles the op. |
+| `GEMINI_API_KEY` | none | Google key. Needed for every tool unless Kie handles the op (see "Using only Kie"). |
 | `NB3_PROVIDER` | Google | Set to `kie` to send `transparent`, `layers` and `edit` through Kie.ai. Other tools stay on Google. |
 | `KIE_API_KEY` | none | Kie.ai key, used when `NB3_PROVIDER=kie`. |
 | `PENTIMENTO_MAX_USD` | `1.00` | Spend cap for this server process. Must be a number above 0, otherwise the server refuses to start. |
@@ -68,6 +68,12 @@ Every tool takes file paths, writes new PNG (or JPEG) files, and returns the wri
 `size` is `1K`, `2K` or `4K` (default `2K`; upscale takes `2K` or `4K`). All tools also take an optional `outputDir`.
 
 Not included: Create SVG, the image and split checks, saved projects and export. They depend on the browser; the files are already on disk here.
+
+## Using only Kie
+
+Set `NB3_PROVIDER=kie` and `KIE_API_KEY` and leave `GEMINI_API_KEY` unset to run without a Google key. That covers three tools: `pentimento_transparent`, `pentimento_split` and `pentimento_edit`. The other four (`pentimento_cutout`, `pentimento_map`, `pentimento_upscale`, `pentimento_mask_edit`) run on Google only; without `GEMINI_API_KEY` they fail with a message saying so, before any provider call, and the spend cap is untouched.
+
+Kie and Google are the same model but not identical output. Kie edit returned a JPEG and its split layers came back at a slightly different size than the input. In one 2026-12-13 run Kie cost about $0.02 per 1K image against about $0.04 or more on Google (Kie reports its own cost; Google's is computed from tokens). Neither figure has been checked against a billing page.
 
 ## Spend cap
 
