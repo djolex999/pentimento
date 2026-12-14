@@ -2,7 +2,7 @@
 
 ## Now
 
-- [ ] MCP live smoke test: one real call per tool with a small `PENTIMENTO_MAX_USD`; test from a real client (needs the Gemini key inline).
+- [ ] MCP: test from a real client (Claude Desktop or `claude mcp add`) from a home-folder working directory with `PENTIMENTO_ALLOWED_DIRS`; 4K and parallel-call runs against the live API; compare shown costs with the billing pages.
 
 ## Next
 
@@ -18,6 +18,7 @@
 
 ## Done
 
+- [x] MCP live smoke test (2026-12-13, ~$0.58 total): transparent, split, edit via Kie; cutout, depth, normals, upscale, mask edit via Google. All worked; upscale keeps alpha. Depth/normals estimate was 3x too low, fixed.
 - [x] MCP server (PR #16): `mcp/` package with 7 tools, spend cap with reservations, path and startup guards, README; two security-review rounds fixed. Mock and stdio tested only.
 - [x] PRs #13 and #14: new screenshots (real Kie split of a generated photo), 8K dropped from the roadmap; GitHub About text updated.
 - [x] Phase F (PR #15): Upscale 2K or 4K for the selected or all visible layers, cost shown first, originals hidden.
