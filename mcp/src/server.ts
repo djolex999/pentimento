@@ -3,27 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { runKie } from "../../lib/kie";
-import { runNb3, type Nb3Request, type Nb3Result } from "../../lib/nb3";
 import { createBudget, readCapFromEnv } from "./budget";
 import { createPathGuard, readAllowedDirs } from "./paths";
+import { createRunner } from "./runner";
 import { assertSafeWorkingDir } from "./startup";
 import { createTools, type ToolDeps } from "./tools";
 
 export type PentimentoServerDeps = ToolDeps;
-
-const KIE_OPS: ReadonlySet<Nb3Request["op"]> = new Set([
-  "transparent",
-  "layers",
-  "edit",
-]);
-
-// Same provider rule as app/api/nb3/route.ts: Kie where it supports the op,
-// Google otherwise.
-function defaultRunner(req: Nb3Request): Promise<Nb3Result> {
-  const useKie = process.env.NB3_PROVIDER === "kie" && KIE_OPS.has(req.op);
-  return useKie ? runKie(req) : runNb3(req);
-}
 
 export function createPentimentoServer(deps: PentimentoServerDeps): McpServer {
   const server = new McpServer({ name: "pentimento", version: "0.1.0" });
@@ -52,7 +38,7 @@ async function main(): Promise<void> {
   const defaultOutDir =
     process.env.PENTIMENTO_OUT_DIR ?? path.join(cwd, "pentimento-out");
   const server = createPentimentoServer({
-    runner: defaultRunner,
+    runner: createRunner(process.env),
     budget: createBudget(cap),
     guard,
     defaultOutDir,
