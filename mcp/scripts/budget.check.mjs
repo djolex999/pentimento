@@ -39,14 +39,20 @@ for (const op of [
   "edit",
   "mask",
   "cutout",
-  "depth",
-  "normals",
 ]) {
   assert.equal(
     estimateOpCostUsd({ op, size: "1K", inputImages: 1, outputImages: 1 }),
     expected("1K", 1, 1),
     `${op} 1K estimate`,
   );
+}
+
+// Depth and normals use high thinking: a larger margin, and the 1K estimate
+// must cover the real 2026-12-13 costs ($0.18 depth, $0.12 normals).
+for (const op of ["depth", "normals"]) {
+  const est = estimateOpCostUsd({ op, size: "1K", inputImages: 1, outputImages: 1 });
+  assert.ok(est > expected("1K", 1, 1), `${op} margin is larger`);
+  assert.ok(est >= 0.18, `${op} 1K estimate covers the live cost, got ${est}`);
 }
 
 // Named cases from the spec: edit with 2 input images, layers with 5 outputs.

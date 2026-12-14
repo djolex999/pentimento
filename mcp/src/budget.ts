@@ -10,6 +10,9 @@ const OUT_TOKENS: Record<"1K" | "2K" | "4K", number> = {
 
 // shortcut: rough upper bound from Google's token notes and the 2026-12-09 runs, not a price list
 const THINKING_MARGIN_USD = 0.02;
+// Depth and normals run with high thinking: the 2026-12-13 live runs at 1K cost
+// $0.18 and $0.12 in total, so the default margin undercounted them about 3x.
+const MAP_THINKING_MARGIN_USD = 0.15;
 
 function assertCount(name: string, value: number): void {
   if (!Number.isInteger(value) || value < 0) {
@@ -58,7 +61,9 @@ export function estimateOpCostUsd(input: {
   return (
     input.inputImages * 1120 * USD_PER_TOKEN.input +
     input.outputImages * OUT_TOKENS[input.size] * USD_PER_TOKEN.imageOutput +
-    THINKING_MARGIN_USD
+    (input.op === "depth" || input.op === "normals"
+      ? MAP_THINKING_MARGIN_USD
+      : THINKING_MARGIN_USD)
   );
 }
 

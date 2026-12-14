@@ -19,8 +19,8 @@ The old branch `feat/mcp` still exists locally and on origin (merged; deleting i
 
 ## Next session: start here
 
-1. Live smoke test of the MCP tools, one per op, with `PENTIMENTO_MAX_USD` small (needs the Gemini key inline from the user; Kie works for transparent, layers, edit). Check progress notifications on a slow call and whether upscale keeps the alpha channel.
-2. Test the server from a real client (Claude Desktop or `claude mcp add`) from a home-folder working directory with `PENTIMENTO_ALLOWED_DIRS` set.
+1. MCP smoke test done on 2026-12-13 (all 8 live-capable tools worked; upscale keeps alpha). Left: test from a real client, 4K and parallel runs, cost vs billing pages.
+2. (same item) Test the server from a real client (Claude Desktop or `claude mcp add`) from a home-folder working directory with `PENTIMENTO_ALLOWED_DIRS` set.
 3. Later: Create SVG tool for MCP, phase G PSD export, phase E leftover (instance segmentation, decoding maps), LinkedIn post (text only in an earlier conversation).
 
 dsworker lessons: put failure-path behaviour in the spec explicitly (the MCP output-folder-after-paid-call bug); check where a named thing really lives; a one-condition slip is cheaper to fix by hand than another round; the automated security review found real issues in paths and budget after the worker's own review, so run a security pass on anything that touches files or money.
