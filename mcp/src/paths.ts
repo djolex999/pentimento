@@ -1,6 +1,7 @@
 import {
   mkdir,
   open,
+  readdir,
   readFile,
   realpath,
   stat,
@@ -165,10 +166,21 @@ export function createPathGuard(options: {
     ext = "png",
   ): Promise<string> {
     const realDir = await resolveOutputDir(dir);
-    const base = `${sanitizePart(stem)}-${sanitizePart(op)}`;
+    const cleanOp = sanitizePart(op);
+    const base = `${sanitizePart(stem)}-${cleanOp}`;
     const extension = sanitizePart(ext);
+    // An svg call can return an SVG and a raster preview together, so its
+    // counter is shared across extensions (-1.svg, -2.png). Other ops keep the
+    // per-extension counter.
+    const sharedNumbers = cleanOp === "svg";
 
     for (let n = 1; ; n += 1) {
+      if (sharedNumbers) {
+        const taken = (await readdir(realDir)).some((name) =>
+          name.startsWith(`${base}-${n}.`),
+        );
+        if (taken) continue;
+      }
       const filePath = path.join(realDir, `${base}-${n}.${extension}`);
       const handle = await openNew(filePath);
       if (!handle) continue;

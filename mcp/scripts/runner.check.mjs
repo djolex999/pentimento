@@ -37,7 +37,7 @@ const req = (op) => ({ op, prompt: "x" });
   const i = impl();
   const run = createRunner({ NB3_PROVIDER: "kie", KIE_API_KEY: "k" }, i);
   await run(req("edit"));
-  for (const op of ["cutout", "depth", "normals", "upscale", "mask"]) {
+  for (const op of ["cutout", "depth", "normals", "upscale", "mask", "svg"]) {
     await assert.rejects(run(req(op)), new RegExp(`"${op}" operation runs on Google only.*GEMINI_API_KEY`));
   }
   assert.deepEqual(i.calls, [["kie", "edit"]]);

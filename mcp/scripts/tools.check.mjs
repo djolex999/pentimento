@@ -39,6 +39,12 @@ function jpeg(width, height) {
 
 const RESULT = { mime: "image/png", data: png(4, 3).toString("base64") };
 const DEFAULT_RESULT = { images: [RESULT], usage: null };
+const SVG_TEXT =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>';
+const SVG_RESULT = {
+  mime: "image/svg+xml",
+  data: Buffer.from(SVG_TEXT).toString("base64"),
+};
 
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "pentimento-tools-"));
 const root = path.join(tmp, "root");
@@ -350,6 +356,42 @@ try {
     assert.equal(harness.calls[0].imageSize, "2K");
   }
 
+  {
+    const harness = makeHarness({
+      result: { images: [SVG_RESULT], usage: null },
+    });
+    const result = await call(harness, "pentimento_svg", {
+      prompt: " a red logo ",
+      size: "4K",
+      aspectRatio: "16:9",
+      outputDir: uniqueOut("svg-out"),
+    });
+    assert.equal(result.isError, undefined, textOf(result));
+    assert.deepEqual(harness.calls[0], {
+      op: "svg",
+      prompt: "a red logo",
+      imageSize: "4K",
+      thinking: "medium",
+      aspectRatio: "16:9",
+    });
+  }
+
+  {
+    const harness = makeHarness({
+      result: { images: [SVG_RESULT], usage: null },
+    });
+    await call(harness, "pentimento_svg", {
+      prompt: "x",
+      outputDir: uniqueOut("svg-defaults"),
+    });
+    assert.deepEqual(harness.calls[0], {
+      op: "svg",
+      prompt: "x",
+      imageSize: "2K",
+      thinking: "medium",
+    });
+  }
+
   // --- returned mime decides the output extension ---------------------------
 
   {
@@ -369,6 +411,122 @@ try {
     assert.match(textOf(result), /8x6/);
   }
 
+  // --- SVG output handling --------------------------------------------------
+
+  {
+    const harness = makeHarness({
+      result: { images: [SVG_RESULT, RESULT], usage: null },
+    });
+    const dir = uniqueOut("svg-plus-png");
+    const result = await call(harness, "pentimento_svg", {
+      prompt: "x",
+      outputDir: dir,
+    });
+    assert.equal(result.isError, undefined, textOf(result));
+    assert.deepEqual((await fs.readdir(dir)).sort(), [
+      "image-svg-1.svg",
+      "image-svg-2.png",
+    ]);
+    assert.equal(
+      await fs.readFile(path.join(dir, "image-svg-1.svg"), "utf8"),
+      SVG_TEXT,
+    );
+    const text = textOf(result);
+    const svgLine = text
+      .split("\n")
+      .find((line) => line.includes("image-svg-1.svg"));
+    const pngLine = text
+      .split("\n")
+      .find((line) => line.includes("image-svg-2.png"));
+    assert.ok(svgLine, "svg line present");
+    assert.ok(pngLine, "png line present");
+    assert.ok(!/\d+x\d+/.test(svgLine), "svg line must not show WxH");
+    assert.match(svgLine, /KB\)$/);
+    assert.match(pngLine, /4x3/);
+    assert.match(pngLine, /KB\)$/);
+    assert.ok(!text.includes("Warning: no SVG file was returned"));
+  }
+
+  {
+    const harness = makeHarness({
+      result: {
+        images: [
+          {
+            mime: "image/svg+xml",
+            data: Buffer.from("<html>not svg</html>").toString("base64"),
+          },
+        ],
+        usage: null,
+      },
+    });
+    const dir = uniqueOut("svg-invalid");
+    const result = await call(harness, "pentimento_svg", {
+      prompt: "x",
+      outputDir: dir,
+    });
+    assert.equal(result.isError, true);
+    assert.equal(
+      textOf(result),
+      "The model returned an SVG file that is not valid SVG",
+    );
+    assert.deepEqual(await fs.readdir(dir), []);
+  }
+
+  {
+    const scriptSvg = '<svg><ScRiPt>alert(1)</ScRiPt></svg>';
+    const harness = makeHarness({
+      result: {
+        images: [
+          RESULT,
+          {
+            mime: "image/svg+xml",
+            data: Buffer.from(scriptSvg).toString("base64"),
+          },
+        ],
+        usage: null,
+      },
+    });
+    const dir = uniqueOut("svg-script");
+    const result = await call(harness, "pentimento_svg", {
+      prompt: "x",
+      size: "2K",
+      outputDir: dir,
+    });
+    assert.equal(result.isError, true);
+    assert.equal(
+      textOf(result),
+      "The SVG contained a script element and was not written",
+    );
+    assert.deepEqual(
+      await fs.readdir(dir),
+      [],
+      "no file of the call may be written",
+    );
+    const expected = estimateOpCostUsd(
+      costForTool({ tool: "pentimento_svg", size: "2K" }),
+    );
+    assert.ok(
+      Math.abs(harness.budget.spent() - expected) < 1e-12,
+      "the cost must still be recorded",
+    );
+  }
+
+  {
+    const harness = makeHarness();
+    const dir = uniqueOut("svg-raster-only");
+    const result = await call(harness, "pentimento_svg", {
+      prompt: "x",
+      outputDir: dir,
+    });
+    assert.equal(result.isError, undefined, textOf(result));
+    assert.match(
+      textOf(result),
+      /Warning: no SVG file was returned, only a raster preview\./,
+    );
+    assert.deepEqual(await fs.readdir(dir), ["image-svg-1.png"]);
+    assert.match(textOf(result), /4x3/);
+  }
+
   // --- invalid input per tool ----------------------------------------------
 
   {
@@ -384,6 +542,15 @@ try {
     const result = await call(harness, "pentimento_transparent", { prompt: "   " });
     assert.equal(result.isError, true);
     assert.match(textOf(result), /op and prompt are required/);
+  }
+
+  {
+    const harness = makeHarness({
+      result: { images: [SVG_RESULT], usage: null },
+    });
+    const result = await call(harness, "pentimento_svg", { prompt: "" });
+    assert.equal(result.isError, true);
+    assert.equal(harness.calls.length, 0);
   }
 
   {
@@ -605,6 +772,15 @@ try {
           outputDir: uniqueOut("estimate-upscale-out"),
         },
       },
+      {
+        tool: "pentimento_svg",
+        estimate: { tool: "pentimento_svg", size: "2K" },
+        call: {
+          prompt: "x",
+          size: "2K",
+          outputDir: uniqueOut("estimate-svg-out"),
+        },
+      },
     ];
 
     for (const testCase of estimateCases) {
@@ -684,6 +860,15 @@ try {
         call: {
           paths: [inputPath],
           outputDir: uniqueOut("estimate-default-upscale"),
+        },
+      },
+      {
+        tool: "pentimento_svg",
+        estimate: { tool: "pentimento_svg" },
+        cost: { tool: "pentimento_svg", size: "2K" },
+        call: {
+          prompt: "x",
+          outputDir: uniqueOut("estimate-default-svg"),
         },
       },
     ];

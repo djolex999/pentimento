@@ -79,7 +79,7 @@ async function inMemoryRoundtrip() {
 
   try {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 8, "expected 8 tools");
+    assert.equal(tools.length, 9, "expected 9 tools");
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
       [
@@ -89,6 +89,7 @@ async function inMemoryRoundtrip() {
         "pentimento_map",
         "pentimento_mask_edit",
         "pentimento_split",
+        "pentimento_svg",
         "pentimento_transparent",
         "pentimento_upscale",
       ].sort(),
@@ -251,7 +252,7 @@ async function stdioSmoke() {
         "\n",
     );
     const listed = await waitForResponse(2);
-    assert.equal(listed.result.tools.length, 8);
+    assert.equal(listed.result.tools.length, 9);
 
     assert.equal(protocolError, null, "stdout must contain only JSON-RPC lines");
     assert.equal(stdoutLines.length, 2, "stdout must carry only protocol replies");

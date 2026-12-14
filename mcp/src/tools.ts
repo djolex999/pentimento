@@ -57,7 +57,8 @@ type CostOp =
   | "cutout"
   | "depth"
   | "normals"
-  | "upscale";
+  | "upscale"
+  | "svg";
 
 type CostSize = "1K" | "2K" | "4K";
 
@@ -69,6 +70,7 @@ const TOOL_NAMES = [
   "pentimento_cutout",
   "pentimento_map",
   "pentimento_upscale",
+  "pentimento_svg",
 ] as const;
 
 type CostSpec = {
@@ -85,7 +87,8 @@ type CostToolInput =
   | { tool: "pentimento_mask_edit"; size: CostSize }
   | { tool: "pentimento_cutout"; size: CostSize; objects: number }
   | { tool: "pentimento_map"; size: CostSize; kind: "depth" | "normals" }
-  | { tool: "pentimento_upscale"; size: CostSize; images: number };
+  | { tool: "pentimento_upscale"; size: CostSize; images: number }
+  | { tool: "pentimento_svg"; size: CostSize };
 
 // The single source of per-tool op and image counts, shared by the handlers
 // and pentimento_estimate so the two cannot drift.
@@ -139,6 +142,14 @@ export function costForTool(input: CostToolInput): CostSpec {
         size: input.size,
         inputImages: input.images,
         outputImages: input.images,
+      };
+    case "pentimento_svg":
+      return {
+        op: "svg",
+        size: input.size,
+        inputImages: 0,
+        // shortcut: svg returns an SVG plus a raster preview; cost not measured live, upper bound
+        outputImages: 2,
       };
   }
 }
@@ -370,23 +381,51 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
       Number.isFinite(reported) && reported >= 0 ? reported : estimate;
     reservation.settle(actualCost);
 
-    const prepared = result.images.map((image) => {
-      const bytes = Buffer.from(image.data, "base64");
-      const size = readImageSize(bytes);
-      return {
-        image,
-        bytes,
-        width: size.width,
-        height: size.height,
-      };
-    });
+    type PreparedImage =
+      | {
+          kind: "raster";
+          image: Nb3Image;
+          bytes: Buffer;
+          width: number;
+          height: number;
+        }
+      | { kind: "svg"; image: Nb3Image; bytes: Buffer };
 
-    const written: {
-      filePath: string;
-      width: number;
-      height: number;
-      byteLength: number;
-    }[] = [];
+    // Validate every image before writing any file, so a bad SVG returned in
+    // the same call cannot leave a partial set of outputs behind.
+    const prepared: PreparedImage[] = result.images.map(
+      (image): PreparedImage => {
+        const bytes = Buffer.from(image.data, "base64");
+        if (image.mime.toLowerCase().includes("svg")) {
+          const text = bytes.toString("utf8");
+          if (!text.includes("<svg")) {
+            throw new Error(
+              "The model returned an SVG file that is not valid SVG",
+            );
+          }
+          if (/<script/i.test(text)) {
+            throw new Error(
+              "The SVG contained a script element and was not written",
+            );
+          }
+          return { kind: "svg", image, bytes };
+        }
+        const size = readImageSize(bytes);
+        return {
+          kind: "raster",
+          image,
+          bytes,
+          width: size.width,
+          height: size.height,
+        };
+      },
+    );
+
+    type WrittenFile =
+      | { kind: "raster"; filePath: string; width: number; height: number; byteLength: number }
+      | { kind: "svg"; filePath: string; byteLength: number };
+
+    const written: WrittenFile[] = [];
     for (let index = 0; index < prepared.length; index += 1) {
       const item = prepared[index];
       const stem =
@@ -398,25 +437,44 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
         stem,
         options.request.op,
         item.bytes,
-        outputExtension(item.image.mime),
+        item.kind === "svg" ? "svg" : outputExtension(item.image.mime),
       );
-      written.push({
-        filePath,
-        width: item.width,
-        height: item.height,
-        byteLength: item.bytes.length,
-      });
+      written.push(
+        item.kind === "svg"
+          ? { kind: "svg", filePath, byteLength: item.bytes.length }
+          : {
+              kind: "raster",
+              filePath,
+              width: item.width,
+              height: item.height,
+              byteLength: item.bytes.length,
+            },
+      );
     }
 
     const lines = [`Wrote ${written.length} file(s):`];
     for (const file of written) {
       const kb = (file.byteLength / 1024).toFixed(1);
-      lines.push(`${file.filePath} (${file.width}x${file.height}, ${kb} KB)`);
+      lines.push(
+        file.kind === "svg"
+          ? `${file.filePath} (${kb} KB)`
+          : `${file.filePath} (${file.width}x${file.height}, ${kb} KB)`,
+      );
+    }
+
+    if (
+      options.request.op === "svg" &&
+      prepared.length > 0 &&
+      !prepared.some((item) => item.kind === "svg")
+    ) {
+      lines.push(
+        "Warning: no SVG file was returned, only a raster preview.",
+      );
     }
 
     if (options.editNote !== undefined) {
       const first = prepared[0];
-      if (first !== undefined) {
+      if (first !== undefined && first.kind === "raster") {
         lines.push(`Returned size: ${first.width}x${first.height}.`);
       }
       if (options.editNote.stretch > 0.02) {
@@ -726,6 +784,44 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
     }),
 
     defineTool({
+      name: "pentimento_svg",
+      title: "Create SVG",
+      description:
+        "Create an SVG from a text prompt with Nano Banana 3 (Google only; experimental: this op has never been run live). " +
+        "Writes the SVG to the output folder and, when returned, a raster preview; optional aspectRatio must be one of the supported ratios. " +
+        "An SVG that is not valid or contains a script element is refused. " +
+        PROVIDER_COST_NOTE,
+      inputSchema: z.object({
+        prompt: z.string().min(1),
+        size: sizeSchema,
+        aspectRatio: aspectRatioSchema.optional(),
+        outputDir: z.string().optional(),
+      }),
+      handler: async (args, extra) => {
+        const body: Nb3Request = {
+          op: "svg",
+          prompt: args.prompt.trim(),
+          imageSize: args.size,
+          thinking: "medium",
+          ...(args.aspectRatio === undefined
+            ? {}
+            : { aspectRatio: args.aspectRatio }),
+        };
+        const request = parseNb3Request(body);
+        return execute({
+          request,
+          extra,
+          outputDir: args.outputDir,
+          stems: ["image"],
+          cost: costForTool({
+            tool: "pentimento_svg",
+            size: args.size,
+          }),
+        });
+      },
+    }),
+
+    defineTool({
       name: "pentimento_estimate",
       title: "Estimate a call's cost",
       description:
@@ -782,6 +878,12 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
               tool: args.tool,
               size: args.size,
               images: args.images,
+            });
+            break;
+          case "pentimento_svg":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
             });
             break;
         }
