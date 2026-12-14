@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { nearestAspectRatio } from "../dist/lib/aspect.js";
-import { estimateCostUsd } from "../dist/lib/cost.js";
+import { estimateCostUsd, formatUsd } from "../dist/lib/cost.js";
 import { createBudget, estimateOpCostUsd } from "../dist/mcp/src/budget.js";
 import { createPathGuard } from "../dist/mcp/src/paths.js";
-import { createTools } from "../dist/mcp/src/tools.js";
+import { createTools, costForTool } from "../dist/mcp/src/tools.js";
 
 // --- image fixtures ---------------------------------------------------------
 
@@ -528,6 +528,241 @@ try {
       Math.abs(harness.budget.spent() - expected) < 1e-12,
       "estimate must be the fallback cost",
     );
+  }
+
+  // --- pentimento_estimate ties the fallback cost to the estimate -----------
+
+  {
+    const estimateCases = [
+      {
+        tool: "pentimento_split",
+        estimate: { tool: "pentimento_split", size: "1K", parts: 3 },
+        call: {
+          path: inputPath,
+          parts: 3,
+          prompt: "split it",
+          size: "1K",
+          outputDir: uniqueOut("estimate-split-out"),
+        },
+      },
+      {
+        tool: "pentimento_transparent",
+        estimate: { tool: "pentimento_transparent", size: "4K" },
+        call: {
+          prompt: "x",
+          size: "4K",
+          outputDir: uniqueOut("estimate-transparent-out"),
+        },
+      },
+      {
+        tool: "pentimento_edit",
+        estimate: { tool: "pentimento_edit", size: "2K", references: 2 },
+        call: {
+          path: editPath,
+          prompt: "x",
+          references: [jpgPath, inputPath],
+          size: "2K",
+          outputDir: uniqueOut("estimate-edit-out"),
+        },
+      },
+      {
+        tool: "pentimento_mask_edit",
+        estimate: { tool: "pentimento_mask_edit", size: "2K" },
+        call: {
+          path: inputPath,
+          maskPath,
+          prompt: "x",
+          size: "2K",
+          outputDir: uniqueOut("estimate-mask-out"),
+        },
+      },
+      {
+        tool: "pentimento_cutout",
+        estimate: { tool: "pentimento_cutout", size: "2K", objects: 3 },
+        call: {
+          path: inputPath,
+          objects: ["cat", "dog", "bird"],
+          size: "2K",
+          outputDir: uniqueOut("estimate-cutout-out"),
+        },
+      },
+      {
+        tool: "pentimento_map",
+        estimate: { tool: "pentimento_map", size: "1K", kind: "normals" },
+        call: {
+          path: inputPath,
+          kind: "normals",
+          size: "1K",
+          outputDir: uniqueOut("estimate-map-out"),
+        },
+      },
+      {
+        tool: "pentimento_upscale",
+        estimate: { tool: "pentimento_upscale", size: "4K", images: 2 },
+        call: {
+          paths: [inputPath, jpgPath],
+          size: "4K",
+          outputDir: uniqueOut("estimate-upscale-out"),
+        },
+      },
+    ];
+
+    for (const testCase of estimateCases) {
+      const harness = makeHarness();
+      const estimateResult = await call(
+        harness,
+        "pentimento_estimate",
+        testCase.estimate,
+      );
+      assert.equal(estimateResult.isError, undefined, textOf(estimateResult));
+      const expected = estimateOpCostUsd(costForTool(testCase.estimate));
+      assert.deepEqual(textOf(estimateResult).split("\n"), [
+        `Estimated cost ≈ ${formatUsd(expected)} for ${testCase.estimate.tool} at ${testCase.estimate.size}.`,
+        "Session ≈ $0.00 of $1.00; $1.00 left.",
+        "Rough upper bound, not a price list.",
+      ]);
+      assert.equal(harness.calls.length, 0, "the estimate must not call the runner");
+      assert.equal(harness.budget.spent(), 0);
+
+      const result = await call(harness, testCase.tool, testCase.call);
+      assert.equal(result.isError, undefined, textOf(result));
+      assert.equal(harness.calls.length, 1);
+      assert.equal(
+        harness.budget.spent(),
+        expected,
+        `${testCase.tool} fallback cost must equal the estimate`,
+      );
+    }
+
+    // Defaults match the tool defaults: parts 4, references 0, objects 2,
+    // images 1, kind depth, size 2K.
+    const defaultCases = [
+      {
+        tool: "pentimento_split",
+        estimate: { tool: "pentimento_split" },
+        cost: { tool: "pentimento_split", size: "2K", parts: 4 },
+        call: {
+          path: inputPath,
+          prompt: "x",
+          outputDir: uniqueOut("estimate-default-split"),
+        },
+      },
+      {
+        tool: "pentimento_edit",
+        estimate: { tool: "pentimento_edit" },
+        cost: { tool: "pentimento_edit", size: "2K", references: 0 },
+        call: {
+          path: inputPath,
+          prompt: "x",
+          outputDir: uniqueOut("estimate-default-edit"),
+        },
+      },
+      {
+        tool: "pentimento_cutout",
+        estimate: { tool: "pentimento_cutout" },
+        cost: { tool: "pentimento_cutout", size: "2K", objects: 2 },
+        call: {
+          path: inputPath,
+          objects: ["a", "b"],
+          outputDir: uniqueOut("estimate-default-cutout"),
+        },
+      },
+      {
+        tool: "pentimento_map",
+        estimate: { tool: "pentimento_map" },
+        cost: { tool: "pentimento_map", size: "2K", kind: "depth" },
+        call: {
+          path: inputPath,
+          kind: "depth",
+          outputDir: uniqueOut("estimate-default-map"),
+        },
+      },
+      {
+        tool: "pentimento_upscale",
+        estimate: { tool: "pentimento_upscale" },
+        cost: { tool: "pentimento_upscale", size: "2K", images: 1 },
+        call: {
+          paths: [inputPath],
+          outputDir: uniqueOut("estimate-default-upscale"),
+        },
+      },
+    ];
+    for (const testCase of defaultCases) {
+      const harness = makeHarness();
+      const estimateResult = await call(
+        harness,
+        "pentimento_estimate",
+        testCase.estimate,
+      );
+      assert.equal(estimateResult.isError, undefined, textOf(estimateResult));
+      const expected = estimateOpCostUsd(costForTool(testCase.cost));
+      assert.match(
+        textOf(estimateResult),
+        new RegExp(
+          `^Estimated cost ≈ \\${formatUsd(expected)} for ${testCase.tool} at 2K\\.`,
+        ),
+      );
+      const result = await call(harness, testCase.tool, testCase.call);
+      assert.equal(result.isError, undefined, textOf(result));
+      assert.equal(
+        harness.budget.spent(),
+        expected,
+        `${testCase.tool} defaults must match the estimate`,
+      );
+    }
+  }
+
+  // The estimate reads the budget but never reserves, records or writes files.
+  {
+    const noOut = uniqueOut("estimate-no-output");
+    const harness = makeHarness({ cap: 2, defaultOutDir: noOut });
+    harness.budget.record(0.5);
+    const result = await call(harness, "pentimento_estimate", {
+      tool: "pentimento_transparent",
+      size: "2K",
+    });
+    assert.equal(result.isError, undefined, textOf(result));
+    assert.equal(harness.calls.length, 0, "the estimate must not call the runner");
+    assert.equal(harness.budget.spent(), 0.5);
+    assert.equal(harness.budget.remaining(), 1.5);
+    assert.deepEqual(textOf(result).split("\n"), [
+      `Estimated cost ≈ ${formatUsd(
+        estimateOpCostUsd(
+          costForTool({ tool: "pentimento_transparent", size: "2K" }),
+        ),
+      )} for pentimento_transparent at 2K.`,
+      "Session ≈ $0.50 of $2.00; $1.50 left.",
+      "Rough upper bound, not a price list.",
+    ]);
+    await assert.rejects(fs.stat(noOut), "the estimate must not create output");
+  }
+
+  {
+    // Even when the cap could not cover the call, the estimate still answers.
+    const harness = makeHarness({ cap: 0.0001 });
+    const result = await call(harness, "pentimento_estimate", {
+      tool: "pentimento_split",
+      size: "4K",
+    });
+    assert.equal(result.isError, undefined, textOf(result));
+    assert.equal(harness.calls.length, 0);
+    assert.equal(harness.budget.spent(), 0);
+    assert.equal(harness.budget.remaining(), 0.0001);
+  }
+
+  {
+    const harness = makeHarness();
+    const result = await call(harness, "pentimento_estimate", {
+      tool: "pentimento_upscale",
+      size: "1K",
+    });
+    assert.equal(result.isError, true);
+    assert.match(
+      textOf(result),
+      /upscale supports 2K or 4K only, got 1K/,
+    );
+    assert.equal(harness.calls.length, 0);
+    assert.equal(harness.budget.spent(), 0);
   }
 
   // --- files never overwrite ------------------------------------------------

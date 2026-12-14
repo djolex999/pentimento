@@ -64,6 +64,7 @@ Every tool takes file paths, writes new PNG (or JPEG) files, and returns the wri
 | `pentimento_cutout` | `path`, `objects` (1 to 6 names), `size` | One transparent PNG per named object. Google only. |
 | `pentimento_map` | `path`, `kind` (`depth` or `normals`), `size` | Depth or normals map as a PNG. Google only. |
 | `pentimento_upscale` | `paths` (1 to 14), `size` (`2K` or `4K`) | Upscales each image; one output per input, same order. Google only. |
+| `pentimento_estimate` | `tool`, `size?`, `parts?`, `references?`, `objects?`, `images?`, `kind?` | Estimates what a call would cost before spending; reads no files, calls no provider and leaves the session spend unchanged. |
 
 `size` is `1K`, `2K` or `4K` (default `2K`; upscale takes `2K` or `4K`). All tools also take an optional `outputDir`.
 

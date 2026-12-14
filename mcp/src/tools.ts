@@ -61,6 +61,88 @@ type CostOp =
 
 type CostSize = "1K" | "2K" | "4K";
 
+const TOOL_NAMES = [
+  "pentimento_split",
+  "pentimento_transparent",
+  "pentimento_edit",
+  "pentimento_mask_edit",
+  "pentimento_cutout",
+  "pentimento_map",
+  "pentimento_upscale",
+] as const;
+
+type CostSpec = {
+  op: CostOp;
+  size: CostSize;
+  inputImages: number;
+  outputImages: number;
+};
+
+type CostToolInput =
+  | { tool: "pentimento_split"; size: CostSize; parts: number }
+  | { tool: "pentimento_transparent"; size: CostSize }
+  | { tool: "pentimento_edit"; size: CostSize; references: number }
+  | { tool: "pentimento_mask_edit"; size: CostSize }
+  | { tool: "pentimento_cutout"; size: CostSize; objects: number }
+  | { tool: "pentimento_map"; size: CostSize; kind: "depth" | "normals" }
+  | { tool: "pentimento_upscale"; size: CostSize; images: number };
+
+// The single source of per-tool op and image counts, shared by the handlers
+// and pentimento_estimate so the two cannot drift.
+export function costForTool(input: CostToolInput): CostSpec {
+  switch (input.tool) {
+    case "pentimento_split":
+      return {
+        op: "layers",
+        size: input.size,
+        inputImages: 1,
+        outputImages: input.parts,
+      };
+    case "pentimento_transparent":
+      return {
+        op: "transparent",
+        size: input.size,
+        inputImages: 0,
+        outputImages: 1,
+      };
+    case "pentimento_edit":
+      return {
+        op: "edit",
+        size: input.size,
+        inputImages: 1 + input.references,
+        outputImages: 1,
+      };
+    case "pentimento_mask_edit":
+      return {
+        op: "mask",
+        size: input.size,
+        inputImages: 2,
+        outputImages: 1,
+      };
+    case "pentimento_cutout":
+      return {
+        op: "cutout",
+        size: input.size,
+        inputImages: 1,
+        outputImages: input.objects,
+      };
+    case "pentimento_map":
+      return {
+        op: input.kind,
+        size: input.size,
+        inputImages: 1,
+        outputImages: 1,
+      };
+    case "pentimento_upscale":
+      return {
+        op: "upscale",
+        size: input.size,
+        inputImages: input.images,
+        outputImages: input.images,
+      };
+  }
+}
+
 type LoadedImage = {
   image: Nb3Image;
   width: number;
@@ -84,12 +166,29 @@ const TOOL_ANNOTATIONS: ToolAnnotations = {
   openWorldHint: true,
 };
 
+const ESTIMATE_ANNOTATIONS: ToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
 const sizeSchema = z.enum(["1K", "2K", "4K"]).default("2K");
 const upscaleSizeSchema = z.enum(["2K", "4K"]).default("2K");
 const aspectRatioSchema = z.string().refine(
   (value) => SUPPORTED_ASPECT_RATIOS.includes(value),
   { message: `aspectRatio must be one of: ${SUPPORTED_ASPECT_RATIOS.join(", ")}` },
 );
+
+const estimateInputSchema = z.object({
+  tool: z.enum(TOOL_NAMES),
+  size: sizeSchema,
+  parts: z.number().int().min(3).max(6).default(4),
+  references: z.number().int().min(0).max(6).default(0),
+  objects: z.number().int().min(1).max(6).default(2),
+  images: z.number().int().min(1).max(14).default(1),
+  kind: z.enum(["depth", "normals"]).default("depth"),
+});
 
 function errorResult(text: string): ToolResult {
   return { isError: true, content: [{ type: "text", text }] };
@@ -129,6 +228,7 @@ function defineTool<TArgs>(definition: {
   title: string;
   description: string;
   inputSchema: z.ZodType<TArgs>;
+  annotations?: ToolAnnotations;
   handler: (args: TArgs, extra: ToolExtra) => Promise<ToolResult>;
 }): ToolDefinition {
   return {
@@ -136,7 +236,7 @@ function defineTool<TArgs>(definition: {
     title: definition.title,
     description: definition.description,
     inputSchema: definition.inputSchema,
-    annotations: TOOL_ANNOTATIONS,
+    annotations: definition.annotations ?? TOOL_ANNOTATIONS,
     handler: async (rawArgs, extra) => {
       try {
         // The SDK validates first; parsing again only gives the handler a typed
@@ -222,12 +322,7 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
     outputDir?: string;
     stems: string[];
     expectedCount?: number;
-    cost: {
-      op: CostOp;
-      size: CostSize;
-      inputImages: number;
-      outputImages: number;
-    };
+    cost: CostSpec;
     editNote?: { ratio: string; stretch: number };
   }): Promise<ToolResult> {
     // Resolve (and path-guard) the output folder BEFORE spending anything:
@@ -376,12 +471,11 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           outputDir: args.outputDir,
           stems: [stemOf(args.path)],
           expectedCount: args.parts,
-          cost: {
-            op: "layers",
+          cost: costForTool({
+            tool: "pentimento_split",
             size: args.size,
-            inputImages: 1,
-            outputImages: args.parts,
-          },
+            parts: args.parts,
+          }),
         });
       },
     }),
@@ -415,12 +509,10 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           extra,
           outputDir: args.outputDir,
           stems: ["image"],
-          cost: {
-            op: "transparent",
+          cost: costForTool({
+            tool: "pentimento_transparent",
             size: args.size,
-            inputImages: 0,
-            outputImages: 1,
-          },
+          }),
         });
       },
     }),
@@ -462,12 +554,11 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           outputDir: args.outputDir,
           stems: [stemOf(args.path)],
           editNote: { ratio: ratio.ratio, stretch: ratio.stretch },
-          cost: {
-            op: "edit",
+          cost: costForTool({
+            tool: "pentimento_edit",
             size: args.size,
-            inputImages: 1 + references.length,
-            outputImages: 1,
-          },
+            references: references.length,
+          }),
         });
       },
     }),
@@ -506,12 +597,10 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           extra,
           outputDir: args.outputDir,
           stems: [stemOf(args.path)],
-          cost: {
-            op: "mask",
+          cost: costForTool({
+            tool: "pentimento_mask_edit",
             size: args.size,
-            inputImages: 2,
-            outputImages: 1,
-          },
+          }),
         });
       },
     }),
@@ -547,12 +636,11 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           outputDir: args.outputDir,
           stems: [stemOf(args.path)],
           expectedCount: args.objects.length,
-          cost: {
-            op: "cutout",
+          cost: costForTool({
+            tool: "pentimento_cutout",
             size: args.size,
-            inputImages: 1,
-            outputImages: args.objects.length,
-          },
+            objects: args.objects.length,
+          }),
         });
       },
     }),
@@ -587,12 +675,11 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           extra,
           outputDir: args.outputDir,
           stems: [stemOf(args.path)],
-          cost: {
-            op: args.kind,
+          cost: costForTool({
+            tool: "pentimento_map",
             size: args.size,
-            inputImages: 1,
-            outputImages: 1,
-          },
+            kind: args.kind,
+          }),
         });
       },
     }),
@@ -629,13 +716,86 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           outputDir: args.outputDir,
           stems,
           expectedCount: args.paths.length,
-          cost: {
-            op: "upscale",
+          cost: costForTool({
+            tool: "pentimento_upscale",
             size: args.size,
-            inputImages: args.paths.length,
-            outputImages: args.paths.length,
-          },
+            images: args.paths.length,
+          }),
         });
+      },
+    }),
+
+    defineTool({
+      name: "pentimento_estimate",
+      title: "Estimate a call's cost",
+      description:
+        "Estimate what a call to one of the Pentimento tools would cost, without reading or writing files, " +
+        "calling the image provider, or changing the session spend. " +
+        "The estimate is a rough upper bound, not a price list.",
+      inputSchema: estimateInputSchema,
+      annotations: ESTIMATE_ANNOTATIONS,
+      handler: async (args) => {
+        let cost: CostSpec;
+        switch (args.tool) {
+          case "pentimento_split":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+              parts: args.parts,
+            });
+            break;
+          case "pentimento_transparent":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+            });
+            break;
+          case "pentimento_edit":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+              references: args.references,
+            });
+            break;
+          case "pentimento_mask_edit":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+            });
+            break;
+          case "pentimento_cutout":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+              objects: args.objects,
+            });
+            break;
+          case "pentimento_map":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+              kind: args.kind,
+            });
+            break;
+          case "pentimento_upscale":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+              images: args.images,
+            });
+            break;
+        }
+        const estimate = estimateOpCostUsd(cost);
+        const spent = deps.budget.spent();
+        const cap = deps.budget.cap();
+        const remaining = deps.budget.remaining();
+        return textResult(
+          [
+            `Estimated cost ≈ ${formatUsd(estimate)} for ${args.tool} at ${args.size}.`,
+            `Session ≈ $${spent.toFixed(2)} of $${cap.toFixed(2)}; $${remaining.toFixed(2)} left.`,
+            "Rough upper bound, not a price list.",
+          ].join("\n"),
+        );
       },
     }),
   ];
