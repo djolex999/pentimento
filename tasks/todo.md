@@ -2,23 +2,23 @@
 
 ## Now
 
-- [ ] PR for `feat/image-tools` (7 local image tools, `resizeToInput`, security hardening): open, waiting for the user's merge.
-- [x] PR #20 (estimate tool, svg tool, README dev note) merged 2026-12-15.
+- [ ] Nothing in flight. Next: test the MCP server from a real client (see handoff).
 
 ## Next
 
 - [ ] One real Google call per op (cutout, depth, normals, upscale, edit) with a small cap; check whether upscale keeps the alpha of a cut-out layer. Gemini key must be supplied inline by the user.
-- [ ] Phase G PSD export, Create SVG tool for MCP, phase E leftover (instance segmentation, decoding maps into metres or vectors).
+- [ ] Phase G PSD export (needs `ag-psd`, ask first), phase E leftover (instance segmentation, decoding maps into metres or vectors).
 - [ ] Browser test of a real 5-layer split project, two tabs on one project, Firefox and Safari storage; resize-failure fallback and reference removal in Edit.
 - [ ] Verify Create SVG end to end (active Download SVG state) in the browser; only mocked PNG so far.
 - [ ] Check the V/B shortcuts and drag-and-drop upload in the browser.
 - [ ] Check app/icon.png versus app/favicon.ico: which one the browser actually shows.
 - [ ] Add one line to AGENTS.md or CLAUDE.md: "UI work: read DESIGN.md first" (needs the user's yes).
-- [ ] README note that `tsc --noEmit` fails on a fresh clone until a first `next build` (Next generates `LayoutProps`), and that the type-stripping checks need Node 22.
 - [ ] Rotate the Gemini, DeepSeek and Kie keys that were pasted into a chat.
 
 ## Done
 
+- [x] MCP local image tools (PR #21, 2026-12-15): 7 free tools on sharp 0.35.6 plus `resizeToInput` for edit; 16 tools total. Built by dsworker (T1 to T6), two review hand-fixes (JPEG crop quality, stretch overlay pixel cap), fresh-agent security review with two hardening rounds. README updated (PRs #20 and #22); merged branches deleted.
+- [x] MCP estimate and SVG tools plus the README dev note (PR #20).
 - [x] MCP follow-ups (PRs #17, #18, #19): handoff update, depth/normals estimate fix, clear missing-key errors and Kie-only docs; merged branches deleted (only `main` remains).
 - [x] MCP live smoke test (2026-12-13, ~$0.58 total): transparent, split, edit via Kie; cutout, depth, normals, upscale, mask edit via Google. All worked; upscale keeps alpha. Depth/normals estimate was 3x too low, fixed.
 - [x] MCP server (PR #16): `mcp/` package with 7 tools, spend cap with reservations, path and startup guards, README; two security-review rounds fixed. Mock and stdio tested only.
