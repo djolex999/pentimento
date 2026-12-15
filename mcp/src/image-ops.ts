@@ -337,7 +337,10 @@ export async function cropImage(
     width,
     height,
   });
-  pipeline = info.type === "jpeg" ? pipeline.jpeg() : pipeline.png();
+  // shortcut: a JPEG crop is re-encoded (lossy) at quality 95; sharp's default of 80
+  // visibly degrades a high-quality input. Upgrade only if lossless extraction is needed.
+  pipeline =
+    info.type === "jpeg" ? pipeline.jpeg({ quality: 95 }) : pipeline.png();
 
   const { data, info: outputInfo } = await pipeline.toBuffer({
     resolveWithObject: true,

@@ -482,4 +482,18 @@ function pngClaimingSize(width, height) {
   assert.equal(afterRestore.height, 6);
 }
 
+// Cropping a high-quality JPEG must not re-encode it at sharp's default quality 80.
+{
+  const noise = Buffer.alloc(400 * 400 * 3);
+  for (let i = 0; i < noise.length; i += 1) noise[i] = (i * 7919 + ((i * 31) % 97) * 13) & 255;
+  const jpg = await sharp(noise, { raw: { width: 400, height: 400, channels: 3 } })
+    .jpeg({ quality: 98 })
+    .toBuffer();
+  const cropped = await cropImage(jpg, { left: 0, top: 0, width: 400, height: 400 });
+  assert.ok(
+    cropped.bytes.length > jpg.length * 0.7,
+    `JPEG crop lost too much quality: ${jpg.length} -> ${cropped.bytes.length} bytes`,
+  );
+}
+
 console.log("image-ops checks passed");
