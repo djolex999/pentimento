@@ -104,9 +104,13 @@ export function createPathGuard(options: {
     return rootsPromise;
   }
 
-  async function assertInside(realPath: string, original: string): Promise<void> {
+  async function isInsideRoots(candidate: string): Promise<boolean> {
     const allowed = await roots();
-    if (!allowed.some((root) => isInside(realPath, root))) {
+    return allowed.some((root) => isInside(candidate, root));
+  }
+
+  async function assertInside(realPath: string, original: string): Promise<void> {
+    if (!(await isInsideRoots(realPath))) {
       throw new Error(`Path is outside the allowed folders: ${original}`);
     }
   }
@@ -131,6 +135,23 @@ export function createPathGuard(options: {
     try {
       realPath = await realpath(p);
     } catch (error) {
+      // Do not leak whether a path outside the allowed folders exists: report
+      // "outside" before any ENOENT/EACCES difference can be observed. Roots
+      // are realpath-resolved, so compare a canonical candidate as well as the
+      // lexically resolved one (e.g. /tmp is a symlink on macOS).
+      const resolved = path.resolve(p);
+      let canonical = resolved;
+      try {
+        canonical = await realPathAllowMissing(resolved);
+      } catch {
+        // Unresolvable ancestor: keep the lexical candidate.
+      }
+      if (
+        !(await isInsideRoots(canonical)) &&
+        !(await isInsideRoots(resolved))
+      ) {
+        throw new Error(`Path is outside the allowed folders: ${p}`);
+      }
       if (errorCode(error) === "ENOENT") {
         throw new Error(`File not found: ${p}`);
       }

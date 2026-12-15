@@ -59,6 +59,21 @@ function assertRgbaNear(actual, expected, tolerance = 8) {
   }
 }
 
+async function withTimeout(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`Timed out after ${ms} ms: ${label}`)),
+      ms,
+    );
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function crc32(buf) {
   let crc = 0xffffffff;
   for (const byte of buf) {
@@ -1279,6 +1294,111 @@ async function rawRgba(bytes, width, height) {
     );
   } finally {
     IMAGE_LIMITS.maxTotalPixels = saved;
+  }
+}
+
+// Concurrency limiter: parallel calls complete correctly, a failure releases
+// its slot, and splitCheckPixels never deadlocks on its internal composite.
+{
+  const magenta = await createPng(3, 4, 4, {
+    r: 255,
+    g: 0,
+    b: 255,
+    alpha: 1,
+  });
+  const fixture = await sharp({
+    create: {
+      width: 10,
+      height: 8,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([{ input: magenta, left: 2, top: 3 }])
+    .png()
+    .toBuffer();
+
+  // Six operations launched at once all produce correct results.
+  const [trim0, trim1, resizeW, resizeH, trim2, resizeFill] =
+    await withTimeout(
+      Promise.all([
+        trimAlpha(fixture, { alphaThreshold: 0, padding: 0 }),
+        trimAlpha(fixture, { alphaThreshold: 0, padding: 1 }),
+        resizeImage(fixture, { width: 5, fit: "inside" }),
+        resizeImage(fixture, { height: 4, fit: "inside" }),
+        trimAlpha(fixture, { alphaThreshold: 0, padding: 2 }),
+        resizeImage(fixture, { width: 5, height: 4, fit: "fill" }),
+      ]),
+      30_000,
+      "six parallel operations",
+    );
+  assert.equal(trim0.width, 3);
+  assert.equal(trim0.height, 4);
+  assert.equal(trim0.left, 2);
+  assert.equal(trim0.top, 3);
+  assert.equal(trim1.width, 5);
+  assert.equal(trim1.height, 6);
+  assert.equal(trim2.width, 7);
+  assert.equal(trim2.height, 7);
+  assert.equal(resizeW.width, 5);
+  assert.equal(resizeW.height, 4);
+  assert.equal(resizeH.width, 5);
+  assert.equal(resizeH.height, 4);
+  assert.equal(resizeFill.width, 5);
+  assert.equal(resizeFill.height, 4);
+
+  // A failing call (bad bytes) among parallel calls rejects without blocking
+  // the queue: the surrounding calls still succeed and later calls proceed.
+  const settled = await withTimeout(
+    Promise.allSettled([
+      resizeImage(Buffer.from("not an image"), { width: 2, fit: "inside" }),
+      trimAlpha(fixture, { alphaThreshold: 0, padding: 0 }),
+      inspectImage(Buffer.from("also not an image")),
+      resizeImage(fixture, { width: 4, fit: "inside" }),
+    ]),
+    30_000,
+    "failing call in the queue",
+  );
+  assert.equal(settled[0].status, "rejected");
+  assert.equal(settled[1].status, "fulfilled");
+  assert.equal(settled[1].value.width, 3);
+  assert.equal(settled[2].status, "rejected");
+  assert.equal(settled[3].status, "fulfilled");
+  assert.equal(settled[3].value.width, 4);
+  const afterFailure = await withTimeout(
+    trimAlpha(fixture, { alphaThreshold: 0, padding: 0 }),
+    30_000,
+    "call after failure",
+  );
+  assert.equal(afterFailure.width, 3);
+
+  // splitCheckPixels takes one slot and calls the unexported composite impl,
+  // so it completes while other operations hold slots (no deadlock). Two
+  // concurrent splitCheckPixels calls also prove the inner call takes no slot.
+  const quadrants = [
+    [255, 0, 0],
+    [0, 255, 0],
+    [0, 0, 255],
+    [255, 255, 0],
+  ];
+  const source = await quadrantPng(64, 64, quadrants);
+  const layers = Array.from({ length: 16 }, () => source);
+  const [otherA, otherB, split, split2] = await withTimeout(
+    Promise.all([
+      resizeImage(source, { width: 32, fit: "inside" }),
+      trimAlpha(fixture, { alphaThreshold: 0, padding: 0 }),
+      splitCheckPixels(source, layers),
+      splitCheckPixels(source, layers),
+    ]),
+    30_000,
+    "splitCheckPixels with 16 layers beside two ops",
+  );
+  assert.equal(otherA.width, 32);
+  assert.equal(otherB.width, 3);
+  for (const result of [split, split2]) {
+    assert.equal(result.level, "close");
+    assert.ok(result.overall < 0.5, `overall ${result.overall}`);
+    assert.equal(result.shapeMismatch, null);
   }
 }
 

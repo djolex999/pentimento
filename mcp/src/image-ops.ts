@@ -135,6 +135,34 @@ type DecodeOptions = {
 
 const RESIZE_FITS: readonly ResizeFit[] = ["inside", "fill", "cover", "contain"];
 
+// shortcut: fixed limit of 2, in-process only; make it configurable if real users hit it
+const MAX_CONCURRENT_IMAGE_JOBS = 2;
+let activeImageJobs = 0;
+const imageJobQueue: Array<() => void> = [];
+
+// Limits peak memory by allowing at most two image jobs at a time. Queue
+// waiters are woken FIFO and inherit the released slot (activeImageJobs is not
+// decremented while a waiter takes over), so a new caller cannot jump the queue.
+async function runLimited<T>(job: () => Promise<T>): Promise<T> {
+  if (activeImageJobs >= MAX_CONCURRENT_IMAGE_JOBS || imageJobQueue.length > 0) {
+    await new Promise<void>((resolve) => {
+      imageJobQueue.push(resolve);
+    });
+  } else {
+    activeImageJobs += 1;
+  }
+  try {
+    return await job();
+  } finally {
+    const next = imageJobQueue.shift();
+    if (next) {
+      next();
+    } else {
+      activeImageJobs -= 1;
+    }
+  }
+}
+
 let sharpPromise: Promise<SharpFactory> | null = null;
 
 async function loadSharp(): Promise<SharpFactory> {
@@ -195,9 +223,13 @@ async function readInfo(
   };
 }
 
-export async function inspectImage(bytes: Buffer): Promise<ImageInfo> {
+async function inspectImageImpl(bytes: Buffer): Promise<ImageInfo> {
   const sharp = await loadSharp();
   return readInfo(sharp, bytes);
+}
+
+export function inspectImage(bytes: Buffer): Promise<ImageInfo> {
+  return runLimited(() => inspectImageImpl(bytes));
 }
 
 function validateDimension(
@@ -303,7 +335,7 @@ function assertOutputLimits(width: number, height: number): void {
   }
 }
 
-export async function resizeImage(
+async function resizeImageImpl(
   bytes: Buffer,
   options: ResizeOptions,
 ): Promise<ResizeResult> {
@@ -365,7 +397,14 @@ export async function resizeImage(
   };
 }
 
-export async function cropImage(
+export function resizeImage(
+  bytes: Buffer,
+  options: ResizeOptions,
+): Promise<ResizeResult> {
+  return runLimited(() => resizeImageImpl(bytes, options));
+}
+
+async function cropImageImpl(
   bytes: Buffer,
   options: CropOptions,
 ): Promise<CropResult> {
@@ -413,7 +452,14 @@ export async function cropImage(
   };
 }
 
-export async function trimAlpha(
+export function cropImage(
+  bytes: Buffer,
+  options: CropOptions,
+): Promise<CropResult> {
+  return runLimited(() => cropImageImpl(bytes, options));
+}
+
+async function trimAlphaImpl(
   bytes: Buffer,
   options: TrimOptions = {},
 ): Promise<TrimResult> {
@@ -587,7 +633,14 @@ async function rawOverlay(
   };
 }
 
-export async function compositeLayers(
+export function trimAlpha(
+  bytes: Buffer,
+  options: TrimOptions = {},
+): Promise<TrimResult> {
+  return runLimited(() => trimAlphaImpl(bytes, options));
+}
+
+async function compositeLayersImpl(
   layers: CompositeLayer[],
   options: CompositeOptions,
 ): Promise<CompositeResult> {
@@ -743,7 +796,14 @@ export async function compositeLayers(
   };
 }
 
-export async function contactSheet(
+export function compositeLayers(
+  layers: CompositeLayer[],
+  options: CompositeOptions,
+): Promise<CompositeResult> {
+  return runLimited(() => compositeLayersImpl(layers, options));
+}
+
+async function contactSheetImpl(
   images: Buffer[],
   options: ContactSheetOptions,
 ): Promise<ContactSheetResult> {
@@ -907,7 +967,14 @@ function canvasRgba(
   return new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
 }
 
-export async function splitCheckPixels(
+export function contactSheet(
+  images: Buffer[],
+  options: ContactSheetOptions,
+): Promise<ContactSheetResult> {
+  return runLimited(() => contactSheetImpl(images, options));
+}
+
+async function splitCheckPixelsImpl(
   source: Buffer,
   layers: Buffer[],
 ): Promise<SplitCheckResult> {
@@ -956,7 +1023,7 @@ export async function splitCheckPixels(
     "Source",
   );
 
-  const composited = await compositeLayers(
+  const composited = await compositeLayersImpl(
     layers.map((bytes) => ({
       bytes,
       left: 0,
@@ -1007,4 +1074,11 @@ export async function splitCheckPixels(
     regions: summary.regions,
     shapeMismatch,
   };
+}
+
+export function splitCheckPixels(
+  source: Buffer,
+  layers: Buffer[],
+): Promise<SplitCheckResult> {
+  return runLimited(() => splitCheckPixelsImpl(source, layers));
 }

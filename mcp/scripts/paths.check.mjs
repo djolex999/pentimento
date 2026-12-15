@@ -10,6 +10,15 @@ import {
 const MAX_INPUT_BYTES = 20 * 1024 * 1024;
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "pentimento-paths-"));
 
+async function rejectionMessage(fn) {
+  try {
+    await fn();
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  assert.fail("expected the call to be rejected");
+}
+
 try {
   const root = path.join(tmp, "root");
   const outside = path.join(tmp, "outside");
@@ -98,6 +107,20 @@ try {
     guard.assertInputFile(siblingPng),
     /Path is outside the allowed folders/,
   );
+
+  // No existence oracle: a missing file outside the roots reports the same
+  // "outside the allowed folders" error as an existing one.
+  const missingOutside = path.join(outside, "missing.png");
+  const outsidePrefix = "Path is outside the allowed folders: ";
+  const existingOutsideMessage = await rejectionMessage(() =>
+    guard.assertInputFile(outsidePng),
+  );
+  const missingOutsideMessage = await rejectionMessage(() =>
+    guard.assertInputFile(missingOutside),
+  );
+  assert.equal(existingOutsideMessage, `${outsidePrefix}${outsidePng}`);
+  assert.equal(missingOutsideMessage, `${outsidePrefix}${missingOutside}`);
+  assert.equal(missingOutsideMessage.includes("File not found"), false);
 
   // Extension, existence and file type.
   const gif = path.join(root, "note.gif");
