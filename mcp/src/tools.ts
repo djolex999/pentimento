@@ -10,6 +10,7 @@ import { imageSize as readImageSize } from "../../lib/image-size";
 import type { Nb3Image, Nb3Request, Nb3Result } from "../../lib/nb3";
 import { parseNb3Request } from "../../lib/nb3-validate";
 import { estimateOpCostUsd, formatBudget, type Budget } from "./budget";
+import { IMAGE_LIMITS, resizeImage } from "./image-ops";
 import type { PathGuard } from "./paths";
 
 export type Runner = (req: Nb3Request) => Promise<Nb3Result>;
@@ -201,19 +202,19 @@ const estimateInputSchema = z.object({
   kind: z.enum(["depth", "normals"]).default("depth"),
 });
 
-function errorResult(text: string): ToolResult {
+export function errorResult(text: string): ToolResult {
   return { isError: true, content: [{ type: "text", text }] };
 }
 
-function textResult(text: string): ToolResult {
+export function textResult(text: string): ToolResult {
   return { content: [{ type: "text", text }] };
 }
 
-function stemOf(filePath: string): string {
+export function stemOf(filePath: string): string {
   return path.basename(filePath, path.extname(filePath));
 }
 
-function outputExtension(mime: string): string {
+function outputExtension(mime: string): "png" | "jpg" {
   const base = mime.split(";")[0].trim().toLowerCase();
   if (base === "image/png") return "png";
   if (base === "image/jpeg" || base === "image/jpg") return "jpg";
@@ -234,7 +235,7 @@ async function loadImage(guard: PathGuard, filePath: string): Promise<LoadedImag
   };
 }
 
-function defineTool<TArgs>(definition: {
+export function defineTool<TArgs>(definition: {
   name: string;
   title: string;
   description: string;
@@ -335,6 +336,7 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
     expectedCount?: number;
     cost: CostSpec;
     editNote?: { ratio: string; stretch: number };
+    resizeTo?: { width: number; height: number };
   }): Promise<ToolResult> {
     // Resolve (and path-guard) the output folder BEFORE spending anything:
     // a bad outputDir must fail without a paid provider call.
@@ -388,6 +390,7 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           bytes: Buffer;
           width: number;
           height: number;
+          ext: "png" | "jpg";
         }
       | { kind: "svg"; image: Nb3Image; bytes: Buffer };
 
@@ -419,9 +422,59 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           bytes,
           width: size.width,
           height: size.height,
+          ext: outputExtension(image.mime),
         };
       },
     );
+
+    const firstRaster = prepared[0];
+    const returnedSize =
+      firstRaster !== undefined && firstRaster.kind === "raster"
+        ? { width: firstRaster.width, height: firstRaster.height }
+        : undefined;
+
+    type ResizeOutcome =
+      | { kind: "resized"; width: number; height: number; stretch: number }
+      | { kind: "failed"; message: string };
+
+    let resizeOutcome: ResizeOutcome | undefined;
+    if (options.resizeTo !== undefined) {
+      const target = prepared.find(
+        (item): item is Extract<PreparedImage, { kind: "raster" }> =>
+          item.kind === "raster",
+      );
+      if (target !== undefined) {
+        const inputRatio = options.resizeTo.width / options.resizeTo.height;
+        const returnedRatio = target.width / target.height;
+        const stretch =
+          Math.max(inputRatio, returnedRatio) /
+            Math.min(inputRatio, returnedRatio) -
+          1;
+        try {
+          const resized = await resizeImage(target.bytes, {
+            width: options.resizeTo.width,
+            height: options.resizeTo.height,
+            fit: "fill",
+            format: "png",
+          });
+          target.bytes = resized.bytes;
+          target.width = resized.width;
+          target.height = resized.height;
+          target.ext = resized.ext;
+          resizeOutcome = {
+            kind: "resized",
+            width: resized.width,
+            height: resized.height,
+            stretch,
+          };
+        } catch (error) {
+          resizeOutcome = {
+            kind: "failed",
+            message: error instanceof Error ? error.message : String(error),
+          };
+        }
+      }
+    }
 
     type WrittenFile =
       | { kind: "raster"; filePath: string; width: number; height: number; byteLength: number }
@@ -439,7 +492,7 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
         stem,
         options.request.op,
         item.bytes,
-        item.kind === "svg" ? "svg" : outputExtension(item.image.mime),
+        item.kind === "svg" ? "svg" : item.ext,
       );
       written.push(
         item.kind === "svg"
@@ -475,11 +528,26 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
     }
 
     if (options.editNote !== undefined) {
-      const first = prepared[0];
-      if (first !== undefined && first.kind === "raster") {
-        lines.push(`Returned size: ${first.width}x${first.height}.`);
+      if (returnedSize !== undefined) {
+        lines.push(
+          `Returned size: ${returnedSize.width}x${returnedSize.height}.`,
+        );
       }
-      if (options.editNote.stretch > 0.02) {
+      if (resizeOutcome?.kind === "resized") {
+        const pct = (resizeOutcome.stretch * 100).toFixed(1);
+        lines.push(
+          resizeOutcome.stretch > 0.02
+            ? `Resized to ${resizeOutcome.width}x${resizeOutcome.height} (stretched by ${pct}%).`
+            : `Resized to ${resizeOutcome.width}x${resizeOutcome.height}.`,
+        );
+      } else if (resizeOutcome?.kind === "failed") {
+        lines.push(
+          `Note: the result could not be resized (${resizeOutcome.message}); written at the returned size.`,
+        );
+        lines.push(
+          `Note: the input's aspect ratio was snapped to ${options.editNote.ratio}; the result is not resized.`,
+        );
+      } else if (options.editNote.stretch > 0.02) {
         lines.push(
           `Note: the input's aspect ratio was snapped to ${options.editNote.ratio}; the result is not resized.`,
         );
@@ -582,7 +650,7 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
       title: "Edit an image",
       description:
         "Edit a PNG or JPEG with a prompt and up to 6 reference images using Nano Banana 3. " +
-        "The aspect ratio is chosen from the input's real dimensions; the result is written at the model's returned size (not resized). " +
+        "The aspect ratio is chosen from the input's real dimensions; the result is written at the model's returned size (not resized) unless resizeToInput is true. " +
         PROVIDER_COST_NOTE,
       inputSchema: z.object({
         path: z.string().min(1),
@@ -590,9 +658,25 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
         references: z.array(z.string().min(1)).max(6).optional(),
         size: sizeSchema,
         outputDir: z.string().optional(),
+        resizeToInput: z
+          .boolean()
+          .default(false)
+          .describe(
+            "resize the result to the input image's pixel size, stretching it if the aspect ratio differs; local and free",
+          ),
       }),
       handler: async (args, extra) => {
         const input = await loadImage(deps.guard, args.path);
+        if (
+          args.resizeToInput &&
+          (input.width > IMAGE_LIMITS.maxSide ||
+            input.height > IMAGE_LIMITS.maxSide ||
+            input.width * input.height > IMAGE_LIMITS.maxPixels)
+        ) {
+          throw new Error(
+            `resizeToInput needs an input up to ${IMAGE_LIMITS.maxSide} px per side and ${IMAGE_LIMITS.maxPixels / 1_000_000} MP; this one is ${input.width}x${input.height}. Turn resizeToInput off or shrink the input first.`,
+          );
+        }
         const references: Nb3Image[] = [];
         for (const referencePath of args.references ?? []) {
           references.push((await loadImage(deps.guard, referencePath)).image);
@@ -614,6 +698,9 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           outputDir: args.outputDir,
           stems: [stemOf(args.path)],
           editNote: { ratio: ratio.ratio, stretch: ratio.stretch },
+          resizeTo: args.resizeToInput
+            ? { width: input.width, height: input.height }
+            : undefined,
           cost: costForTool({
             tool: "pentimento_edit",
             size: args.size,

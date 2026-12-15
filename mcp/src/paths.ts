@@ -2,9 +2,7 @@ import {
   mkdir,
   open,
   readdir,
-  readFile,
   realpath,
-  stat,
   type FileHandle,
 } from "node:fs/promises";
 import os from "node:os";
@@ -104,16 +102,45 @@ export function createPathGuard(options: {
     return rootsPromise;
   }
 
-  async function assertInside(realPath: string, original: string): Promise<void> {
+  async function isInsideRoots(candidate: string): Promise<boolean> {
     const allowed = await roots();
-    if (!allowed.some((root) => isInside(realPath, root))) {
+    return allowed.some((root) => isInside(candidate, root));
+  }
+
+  async function assertInside(realPath: string, original: string): Promise<void> {
+    if (!(await isInsideRoots(realPath))) {
       throw new Error(`Path is outside the allowed folders: ${original}`);
+    }
+  }
+
+  async function assertNotHiddenOutputDir(
+    candidate: string,
+    original: string,
+  ): Promise<void> {
+    const allowed = await roots();
+    let matchingRoot: string | undefined;
+    for (const root of allowed) {
+      if (!isInside(candidate, root)) continue;
+      if (matchingRoot === undefined || root.length > matchingRoot.length) {
+        matchingRoot = root;
+      }
+    }
+    if (matchingRoot === undefined) return;
+    const relative = path.relative(matchingRoot, candidate);
+    const hidden = relative
+      .split(path.sep)
+      .some((segment) => segment.length > 0 && segment.startsWith("."));
+    if (hidden) {
+      throw new Error(
+        `Output folder may not be inside a hidden folder: ${original}`,
+      );
     }
   }
 
   async function resolveOutputDir(dir: string): Promise<string> {
     const candidate = await realPathAllowMissing(path.resolve(dir));
     await assertInside(candidate, dir);
+    await assertNotHiddenOutputDir(candidate, dir);
     await mkdir(candidate, { recursive: true });
     const real = await realpath(candidate);
     await assertInside(real, dir);
@@ -131,28 +158,61 @@ export function createPathGuard(options: {
     try {
       realPath = await realpath(p);
     } catch (error) {
+      // Do not leak whether a path outside the allowed folders exists: report
+      // "outside" before any ENOENT/EACCES difference can be observed. Roots
+      // are realpath-resolved, so compare a canonical candidate as well as the
+      // lexically resolved one (e.g. /tmp is a symlink on macOS).
+      const resolved = path.resolve(p);
+      let canonical = resolved;
+      try {
+        canonical = await realPathAllowMissing(resolved);
+      } catch {
+        // Unresolvable ancestor: keep the lexical candidate.
+      }
+      if (
+        !(await isInsideRoots(canonical)) &&
+        !(await isInsideRoots(resolved))
+      ) {
+        throw new Error(`Path is outside the allowed folders: ${p}`);
+      }
       if (errorCode(error) === "ENOENT") {
         throw new Error(`File not found: ${p}`);
       }
       throw error;
     }
 
-    const info = await stat(realPath);
-    if (!info.isFile()) throw new Error(`Not a regular file: ${p}`);
-
     await assertInside(realPath, p);
 
-    if (info.size > MAX_INPUT_BYTES) {
-      throw new Error(
-        `File is too large (${info.size} bytes, maximum ${MAX_INPUT_BYTES}): ${p}`,
-      );
+    const handle = await open(realPath, "r");
+    let bytes: Buffer;
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) throw new Error(`Not a regular file: ${p}`);
+
+      if (info.size > MAX_INPUT_BYTES) {
+        throw new Error(
+          `File is too large (${info.size} bytes, maximum ${MAX_INPUT_BYTES}): ${p}`,
+        );
+      }
+
+      bytes = await handle.readFile();
+      if (bytes.length > MAX_INPUT_BYTES) {
+        throw new Error(
+          `File is too large (${bytes.length} bytes, maximum ${MAX_INPUT_BYTES}): ${p}`,
+        );
+      }
+    } finally {
+      await handle.close();
     }
 
-    const bytes = await readFile(realPath);
-    if (bytes.length > MAX_INPUT_BYTES) {
-      throw new Error(
-        `File is too large (${bytes.length} bytes, maximum ${MAX_INPUT_BYTES}): ${p}`,
-      );
+    let current: string;
+    try {
+      current = await realpath(p);
+    } catch {
+      throw new Error(`Path changed while reading: ${p}`);
+    }
+    if (current !== realPath) {
+      throw new Error(`Path changed while reading: ${p}`);
     }
 
     return { realPath, bytes };

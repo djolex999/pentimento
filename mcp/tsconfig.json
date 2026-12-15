@@ -18,6 +18,7 @@
     "../lib/image-input.ts",
     "../lib/image-size.ts",
     "../lib/nb3-validate.ts",
-    "../lib/analyze.ts"
+    "../lib/analyze.ts",
+    "../lib/grid-diff.ts"
   ]
 }

@@ -8,10 +8,11 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "check": "npm run build && node scripts/budget.check.mjs && node scripts/paths.check.mjs && node scripts/tools.check.mjs && node scripts/roundtrip.check.mjs && node scripts/startup.check.mjs && node scripts/runner.check.mjs"
+    "check": "npm run build && node scripts/budget.check.mjs && node scripts/paths.check.mjs && node scripts/tools.check.mjs && node scripts/roundtrip.check.mjs && node scripts/startup.check.mjs && node scripts/runner.check.mjs && node scripts/image-ops.check.mjs && node scripts/local-tools.check.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
+    "sharp": "0.35.6",
     "zod": "4.6.7"
   }
 }

@@ -10,6 +10,15 @@ import {
 const MAX_INPUT_BYTES = 20 * 1024 * 1024;
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "pentimento-paths-"));
 
+async function rejectionMessage(fn) {
+  try {
+    await fn();
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  assert.fail("expected the call to be rejected");
+}
+
 try {
   const root = path.join(tmp, "root");
   const outside = path.join(tmp, "outside");
@@ -74,6 +83,20 @@ try {
   assert.equal(inside.realPath, await fs.realpath(insidePng));
   assert.equal(inside.bytes.equals(Buffer.from([1, 2, 3])), true);
 
+  // A normal file still reads through the open handle, including via a
+  // symlink that stays inside the root.
+  const readablePng = path.join(root, "readable.png");
+  const readableBytes = Buffer.from([137, 80, 78, 71, 1, 2, 3, 4]);
+  await fs.writeFile(readablePng, readableBytes);
+  const readable = await guard.assertInputFile(readablePng);
+  assert.equal(readable.realPath, await fs.realpath(readablePng));
+  assert.equal(readable.bytes.equals(readableBytes), true);
+  const internalLink = path.join(root, "internal-link.png");
+  await fs.symlink(readablePng, internalLink);
+  const viaLink = await guard.assertInputFile(internalLink);
+  assert.equal(viaLink.realPath, await fs.realpath(readablePng));
+  assert.equal(viaLink.bytes.equals(readableBytes), true);
+
   // Outside the allowed root, direct and through "..".
   await assert.rejects(
     guard.assertInputFile(outsidePng),
@@ -98,6 +121,20 @@ try {
     guard.assertInputFile(siblingPng),
     /Path is outside the allowed folders/,
   );
+
+  // No existence oracle: a missing file outside the roots reports the same
+  // "outside the allowed folders" error as an existing one.
+  const missingOutside = path.join(outside, "missing.png");
+  const outsidePrefix = "Path is outside the allowed folders: ";
+  const existingOutsideMessage = await rejectionMessage(() =>
+    guard.assertInputFile(outsidePng),
+  );
+  const missingOutsideMessage = await rejectionMessage(() =>
+    guard.assertInputFile(missingOutside),
+  );
+  assert.equal(existingOutsideMessage, `${outsidePrefix}${outsidePng}`);
+  assert.equal(missingOutsideMessage, `${outsidePrefix}${missingOutside}`);
+  assert.equal(missingOutsideMessage.includes("File not found"), false);
 
   // Extension, existence and file type.
   const gif = path.join(root, "note.gif");
@@ -128,6 +165,36 @@ try {
   const realOut = await guard.resolveOutputDir(outDir);
   assert.equal(realOut, await fs.realpath(outDir));
   assert.equal((await fs.stat(outDir)).isDirectory(), true);
+
+  // A hidden folder below the allowed root is refused and not created.
+  const hiddenOut = path.join(root, ".git", "x");
+  assert.equal(
+    await rejectionMessage(() => guard.resolveOutputDir(hiddenOut)),
+    `Output folder may not be inside a hidden folder: ${hiddenOut}`,
+  );
+  await assert.rejects(fs.stat(path.join(root, ".git")), /ENOENT/);
+  const hiddenDirect = path.join(root, ".cache");
+  assert.equal(
+    await rejectionMessage(() => guard.resolveOutputDir(hiddenDirect)),
+    `Output folder may not be inside a hidden folder: ${hiddenDirect}`,
+  );
+  await assert.rejects(fs.stat(hiddenDirect), /ENOENT/);
+
+  // An allowed root that itself lives under a dot-folder still accepts normal
+  // output folders below it.
+  const dotRoot = path.join(tmp, ".config", "x");
+  await fs.mkdir(dotRoot, { recursive: true });
+  const dotGuard = createPathGuard({ allowedDirs: [dotRoot] });
+  const dotOut = path.join(dotRoot, "out", "nested");
+  const realDotOut = await dotGuard.resolveOutputDir(dotOut);
+  assert.equal(realDotOut, await fs.realpath(dotOut));
+  assert.equal((await fs.stat(dotOut)).isDirectory(), true);
+  const hiddenBelowDotRoot = path.join(dotRoot, ".hidden", "x");
+  await assert.rejects(
+    dotGuard.resolveOutputDir(hiddenBelowDotRoot),
+    /Output folder may not be inside a hidden folder/,
+  );
+  await assert.rejects(fs.stat(path.join(dotRoot, ".hidden")), /ENOENT/);
 
   // Output directory outside the root is refused and not created.
   const outsideOut = path.join(outside, "new-out");

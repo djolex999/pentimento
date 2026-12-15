@@ -79,27 +79,71 @@ async function inMemoryRoundtrip() {
 
   try {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 9, "expected 9 tools");
+    assert.equal(tools.length, 16, "expected 16 tools");
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
       [
+        "pentimento_composite",
+        "pentimento_contact_sheet",
+        "pentimento_crop",
         "pentimento_cutout",
         "pentimento_edit",
         "pentimento_estimate",
+        "pentimento_image_info",
         "pentimento_map",
         "pentimento_mask_edit",
+        "pentimento_resize",
         "pentimento_split",
+        "pentimento_split_check",
         "pentimento_svg",
         "pentimento_transparent",
+        "pentimento_trim",
         "pentimento_upscale",
       ].sort(),
     );
+    const paidAnnotations = {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    };
+    const localReadAnnotations = {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    };
+    const localWriteAnnotations = {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: false,
+    };
+    const expectedAnnotations = {
+      pentimento_split: paidAnnotations,
+      pentimento_transparent: paidAnnotations,
+      pentimento_edit: paidAnnotations,
+      pentimento_mask_edit: paidAnnotations,
+      pentimento_cutout: paidAnnotations,
+      pentimento_map: paidAnnotations,
+      pentimento_upscale: paidAnnotations,
+      pentimento_svg: paidAnnotations,
+      pentimento_estimate: localReadAnnotations,
+      pentimento_image_info: localReadAnnotations,
+      pentimento_split_check: localReadAnnotations,
+      pentimento_resize: localWriteAnnotations,
+      pentimento_crop: localWriteAnnotations,
+      pentimento_trim: localWriteAnnotations,
+      pentimento_composite: localWriteAnnotations,
+      pentimento_contact_sheet: localWriteAnnotations,
+    };
     for (const tool of tools) {
-      const isEstimate = tool.name === "pentimento_estimate";
-      assert.equal(tool.annotations?.readOnlyHint, isEstimate, tool.name);
-      assert.equal(tool.annotations?.destructiveHint, false, tool.name);
-      assert.equal(tool.annotations?.idempotentHint, isEstimate, tool.name);
-      assert.equal(tool.annotations?.openWorldHint, !isEstimate, tool.name);
+      const expected = expectedAnnotations[tool.name];
+      assert.ok(expected, `no annotation expectation for ${tool.name}`);
+      assert.equal(tool.annotations?.readOnlyHint, expected.readOnlyHint, tool.name);
+      assert.equal(tool.annotations?.destructiveHint, expected.destructiveHint, tool.name);
+      assert.equal(tool.annotations?.idempotentHint, expected.idempotentHint, tool.name);
+      assert.equal(tool.annotations?.openWorldHint, expected.openWorldHint, tool.name);
       assert.equal(typeof tool.description, "string", tool.name);
       assert.ok(tool.description.length > 0, tool.name);
       assert.equal(tool.inputSchema.type, "object", tool.name);
@@ -252,7 +296,7 @@ async function stdioSmoke() {
         "\n",
     );
     const listed = await waitForResponse(2);
-    assert.equal(listed.result.tools.length, 9);
+    assert.equal(listed.result.tools.length, 16);
 
     assert.equal(protocolError, null, "stdout must contain only JSON-RPC lines");
     assert.equal(stdoutLines.length, 2, "stdout must carry only protocol replies");
