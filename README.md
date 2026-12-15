@@ -153,7 +153,7 @@ The nine operations map to Gemini features like this: `transparent` uses `respon
 
 ## MCP server
 
-Agents can run the same operations on image files through a local MCP server: see [mcp/README.md](mcp/README.md). It has a spend cap and only touches folders you allow.
+Agents can run the same operations on image files through a local MCP server: see [mcp/README.md](mcp/README.md). It has 16 tools: the paid model operations (split, transparent, edit, mask edit, cut out, depth and normals maps, upscale, SVG) and a cost estimate, plus seven free local image tools (info, resize, crop, trim, composite, contact sheet, split check) that run on your machine with no model call. The paid tools have a spend cap, and every tool only touches folders you allow.
 
 ## Things to know
 
