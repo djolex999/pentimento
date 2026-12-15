@@ -7,13 +7,14 @@ import { createBudget, readCapFromEnv } from "./budget";
 import { createPathGuard, readAllowedDirs } from "./paths";
 import { createRunner } from "./runner";
 import { assertSafeWorkingDir } from "./startup";
+import { createLocalTools } from "./local-tools";
 import { createTools, type ToolDeps } from "./tools";
 
 export type PentimentoServerDeps = ToolDeps;
 
 export function createPentimentoServer(deps: PentimentoServerDeps): McpServer {
   const server = new McpServer({ name: "pentimento", version: "0.1.0" });
-  for (const tool of createTools(deps)) {
+  for (const tool of [...createTools(deps), ...createLocalTools(deps)]) {
     server.registerTool(
       tool.name,
       {

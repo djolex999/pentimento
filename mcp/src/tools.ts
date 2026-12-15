@@ -201,15 +201,15 @@ const estimateInputSchema = z.object({
   kind: z.enum(["depth", "normals"]).default("depth"),
 });
 
-function errorResult(text: string): ToolResult {
+export function errorResult(text: string): ToolResult {
   return { isError: true, content: [{ type: "text", text }] };
 }
 
-function textResult(text: string): ToolResult {
+export function textResult(text: string): ToolResult {
   return { content: [{ type: "text", text }] };
 }
 
-function stemOf(filePath: string): string {
+export function stemOf(filePath: string): string {
   return path.basename(filePath, path.extname(filePath));
 }
 
@@ -234,7 +234,7 @@ async function loadImage(guard: PathGuard, filePath: string): Promise<LoadedImag
   };
 }
 
-function defineTool<TArgs>(definition: {
+export function defineTool<TArgs>(definition: {
   name: string;
   title: string;
   description: string;
