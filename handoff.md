@@ -2,25 +2,24 @@
 
 ## Where we left off
 
-Pentimento is public (github.com/djolex999/pentimento, MIT). `main` (92495bd, PRs #1 to #16 merged) has every specced phase (Export, Presets, Saved projects, Edit with prompt, Cut out, Maps, Upscale) plus the MCP server: `mcp/` package (`pentimento-mcp`, SDK 1.32.2, zod 4.6.7) with 7 tools (split, transparent, edit, mask_edit, cutout, map, upscale), `PENTIMENTO_MAX_USD` spend cap with reserve/settle for parallel calls, path guard (allowed folders, symlink-safe, never overwrites, broad working directory dropped when folders are configured), startup guard, progress notifications. Docs: `mcp/README.md`, spec `docs/specs/mcp-server.md`. 8K is intentionally not wanted.
-
-The old branch `feat/mcp` still exists locally and on origin (merged; deleting it needs your OK).
+Pentimento is public (github.com/djolex999/pentimento, MIT). `origin/main` has every specced phase plus the MCP server in `mcp/` (7 model tools, `pentimento_estimate`, `pentimento_svg` experimental and never run live; PR #20 merged 2026-12-15). Branch `feat/image-tools` adds seven LOCAL image tools (`pentimento_image_info`, `resize`, `crop`, `trim`, `composite`, `contact_sheet`, `split_check`, all $0, built on sharp 0.35.6 pinned in `mcp/` only) and opt-in `resizeToInput` on `pentimento_edit`: server now has 16 tools. Spec: `docs/specs/image-tools.md`. Built by dsworker in tasks T1 to T6 plus two security rounds after an Opus-planned design and a fresh-agent security review (no HIGH findings; fixed: 2-job concurrency limit, path existence oracle, handle-based read with re-realpath, no hidden-folder outputDir, edit pre-check before paying, 120 MB combined input cap, zod maxes). The PR for the branch is the next step.
 
 ## In flight
 
-- Nothing running. Worker flow: `dsworker` from the main checkout creates a worktree `~/projects/.worktrees/<branch>`; I gate it (`tsc`, `eslint`, all `scripts/*.check.mjs` on Node 22, `mcp` `npm run check`, `npm run build`), read the diff, send at most 2 fix rounds, `git merge --ff-only`, `git worktree remove --force`, `git branch -d`, log a line in `.dsworker-log.md` (git-ignored).
-- Checks that use type stripping fail on the default Node 26; use `~/.nvm/versions/node/v22.23.4/bin/node --experimental-strip-types --no-warnings scripts/<name>.check.mjs`.
-- Port 3000: Pentimento dev server (IPv6) plus an unrelated Vite app on 127.0.0.1; use `http://localhost:3000`. Port 3100 belongs to an unrelated project.
+- PR for `feat/image-tools` (open or about to be); needs the user's merge say-so.
+- Not verified: nothing has run through a real MCP client (Claude Desktop or `claude mcp add`); Windows paths; the Next.js upscale route's own sharp use; the review agent's scripts were not re-run after the fixes.
+- Local `main` still has 4 pre-squash commits (same tree as origin/main); sync it after the PR merges.
+- Worker flow: spec in `/private/tmp/claude-501/s/469399220743/scratchpad/specNN.txt`, run `env -i HOME="$HOME" PATH="$PATH" TERM=xterm zsh -ic 'cd <repo> && dsworker "$(cat <spec>)" <branch> high'` in background from the base branch; gate in `~/projects/.worktrees/<branch>` (`cp -cR` node_modules and mcp/node_modules; `npm run check --prefix mcp`, `npx tsc --noEmit`, `npx eslint .`, `npm run build`), read the diff, test claims with node scripts, `git merge --ff-only`, remove worktree, log a row in `.dsworker-log.md`. macOS `sed -i` needs a suffix; zsh does not word-split variables. Type-stripping root checks need Node 22 (`~/.nvm/versions/node/v22.23.4/bin/node --experimental-strip-types --no-warnings scripts/<name>.check.mjs`).
 
 ## Blockers
 
-- Gemini key is not on disk: cutout, depth, normals and upscale (and edit on Google) have only been tested with mocked replies. Real call needs the key passed inline by the user. Kie works (user pasted a key earlier; do not write it to disk).
-- Keys pasted into chats (Gemini, DeepSeek, Kie) should be rotated.
+- The Kie key and a Gemini key were pasted into chats on 2026-12-13/14; the user must rotate both. Keys are never written to disk; pass inline for one process.
+- Anything needing a new package (PSD export needs `ag-psd`) needs the user's yes first.
 
 ## Next session: start here
 
-1. MCP smoke test done on 2026-12-13 (all 8 live-capable tools worked; upscale keeps alpha). Left: test from a real client, 4K and parallel runs, cost vs billing pages.
-2. (same item) Test the server from a real client (Claude Desktop or `claude mcp add`) from a home-folder working directory with `PENTIMENTO_ALLOWED_DIRS` set.
-3. Later: Create SVG tool for MCP, phase G PSD export, phase E leftover (instance segmentation, decoding maps), LinkedIn post (text only in an earlier conversation).
+1. After the image-tools PR merges: `git checkout main && git pull`, delete the merged branch, then reset local main to origin/main only if `git diff main origin/main` is empty.
+2. Test the server from a real client: `claude mcp add pentimento -- node <repo>/mcp/dist/mcp/src/server.js` from a project folder, call `pentimento_image_info` and `pentimento_resize` on a real file, then one cheap paid call with `PENTIMENTO_MAX_USD=0.2`.
+3. Remaining ideas: 4K and parallel live runs, cost vs billing pages, phase G PSD export, LinkedIn post, AGENTS.md "read DESIGN.md first" line (needs the user's yes).
 
-dsworker lessons: put failure-path behaviour in the spec explicitly (the MCP output-folder-after-paid-call bug); check where a named thing really lives; a one-condition slip is cheaper to fix by hand than another round; the automated security review found real issues in paths and budget after the worker's own review, so run a security pass on anything that touches files or money.
+dsworker lessons: the worker passes its own gates but misses resource accounting (memory caps) and quality defaults (JPEG re-encode quality); test claims with a real script before accepting; put failure-path behaviour in the spec explicitly; one-condition slips are cheaper to fix by hand than another round.
