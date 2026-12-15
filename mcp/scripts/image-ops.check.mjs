@@ -8,8 +8,10 @@ import {
   cropImage,
   inspectImage,
   resizeImage,
+  splitCheckPixels,
   trimAlpha,
 } from "../dist/mcp/src/image-ops.js";
+import { compareGrids, summarizeDiff } from "../dist/lib/grid-diff.js";
 
 async function createPng(width, height, channels, background) {
   return sharp({ create: { width, height, channels, background } })
@@ -975,6 +977,306 @@ function pngClaimingSize(width, height) {
     // The same four layers fit when the canvas is small enough.
     const ok = await compositeLayers(four, { fit: "stretch", width: 400, height: 400 });
     assert.equal(ok.composited, 4);
+  } finally {
+    IMAGE_LIMITS.maxTotalPixels = saved;
+  }
+}
+
+// splitCheckPixels fixtures: a 64x64 image with four coloured quadrants.
+function quadrantPng(width, height, quadrants) {
+  const data = Buffer.alloc(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const quadrant = (y < height / 2 ? 0 : 2) + (x < width / 2 ? 0 : 1);
+      const [r, g, b, a = 255] = quadrants[quadrant];
+      const offset = (y * width + x) * 4;
+      data[offset] = r;
+      data[offset + 1] = g;
+      data[offset + 2] = b;
+      data[offset + 3] = a;
+    }
+  }
+  return sharp(data, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
+}
+
+function rawRgbaPng(width, height, rgba) {
+  const data = Buffer.alloc(width * height * 4);
+  for (let offset = 0; offset < data.length; offset += 4) {
+    data[offset] = rgba[0];
+    data[offset + 1] = rgba[1];
+    data[offset + 2] = rgba[2];
+    data[offset + 3] = rgba[3];
+  }
+  return sharp(data, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
+}
+
+// Canvas semantics: a 2D canvas stores fully transparent pixels as 0,0,0, so
+// clear RGB wherever alpha is 0 on a raw RGBA buffer.
+function zeroTransparentRgb(data) {
+  for (let offset = 0; offset < data.length; offset += 4) {
+    if (data[offset + 3] === 0) {
+      data[offset] = 0;
+      data[offset + 1] = 0;
+      data[offset + 2] = 0;
+    }
+  }
+}
+
+async function rawRgba(bytes, width, height) {
+  const result = await sharp(bytes)
+    .toColourspace("srgb")
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  assert.equal(result.info.width, width);
+  assert.equal(result.info.height, height);
+  assert.equal(result.info.channels, 4);
+  return new Uint8ClampedArray(
+    result.data.buffer,
+    result.data.byteOffset,
+    result.data.length,
+  );
+}
+
+// splitCheckPixels: identical single layer is close with overall near zero.
+{
+  const quadrants = [
+    [255, 0, 0],
+    [0, 255, 0],
+    [0, 0, 255],
+    [255, 255, 0],
+  ];
+  const source = await quadrantPng(64, 64, quadrants);
+  const identical = await splitCheckPixels(source, [source]);
+  assert.equal(identical.level, "close");
+  assert.ok(identical.overall < 0.5, `overall ${identical.overall}`);
+  assert.deepEqual(identical.regions, []);
+  assert.equal(identical.shapeMismatch, null);
+}
+
+// splitCheckPixels: opaque left and right halves recombine to the source.
+{
+  const quadrants = [
+    [255, 0, 0],
+    [0, 255, 0],
+    [0, 0, 255],
+    [255, 255, 0],
+  ];
+  const source = await quadrantPng(64, 64, quadrants);
+  const transparent = [0, 0, 0, 0];
+  const leftHalf = await quadrantPng(64, 64, [
+    quadrants[0],
+    transparent,
+    quadrants[2],
+    transparent,
+  ]);
+  const rightHalf = await quadrantPng(64, 64, [
+    transparent,
+    quadrants[1],
+    transparent,
+    quadrants[3],
+  ]);
+  const recombined = await splitCheckPixels(source, [leftHalf, rightHalf]);
+  assert.equal(recombined.level, "close");
+  assert.ok(recombined.overall < 5, `overall ${recombined.overall}`);
+  assert.equal(recombined.shapeMismatch, null);
+}
+
+// splitCheckPixels: changing one quadrant flags regions inside that quadrant.
+{
+  const quadrants = [
+    [255, 0, 0],
+    [0, 255, 0],
+    [0, 0, 255],
+    [255, 255, 0],
+  ];
+  const source = await quadrantPng(64, 64, quadrants);
+  const changed = await quadrantPng(64, 64, [
+    [255, 255, 255],
+    quadrants[1],
+    quadrants[2],
+    quadrants[3],
+  ]);
+  const diff = await splitCheckPixels(source, [changed]);
+  assert.notEqual(diff.level, "close");
+  assert.ok(diff.regions.length > 0, "expected at least one region");
+  for (const region of diff.regions) {
+    assert.ok(
+      region.x >= 0 && region.x + region.width <= 0.5 + 1e-9,
+      `region outside left half: ${JSON.stringify(region)}`,
+    );
+    assert.ok(
+      region.y >= 0 && region.y + region.height <= 0.5 + 1e-9,
+      `region outside top half: ${JSON.stringify(region)}`,
+    );
+  }
+}
+
+// splitCheckPixels: shape mismatch uses the first layer's aspect ratio.
+{
+  const source = await createPng(64, 48, 3, { r: 10, g: 20, b: 30 });
+  const square = await createPng(64, 64, 3, { r: 10, g: 20, b: 30 });
+  const sameAspect = await createPng(32, 24, 3, { r: 10, g: 20, b: 30 });
+
+  const mismatch = await splitCheckPixels(source, [square]);
+  assert.deepEqual(mismatch.shapeMismatch, {
+    sourceWidth: 64,
+    sourceHeight: 48,
+    layerWidth: 64,
+    layerHeight: 64,
+  });
+
+  const noMismatch = await splitCheckPixels(source, [sameAspect]);
+  assert.equal(noMismatch.shapeMismatch, null);
+
+  // Only the first layer is checked.
+  const firstMatches = await splitCheckPixels(source, [sameAspect, square]);
+  assert.equal(firstMatches.shapeMismatch, null);
+}
+
+// Canvas semantics: transparent pixels compare as RGB 0,0,0. A fully
+// transparent layer over an opaque black source is therefore a close match.
+{
+  const black = await createPng(32, 32, 3, { r: 0, g: 0, b: 0 });
+  const transparent = await rawRgbaPng(32, 32, [255, 255, 255, 0]);
+  const transparentOverBlack = await splitCheckPixels(black, [transparent]);
+  assert.equal(transparentOverBlack.level, "close");
+  assert.ok(transparentOverBlack.overall < 0.5);
+
+  // The same zeroing applies to the source side: transparent white pixels are
+  // stored as RGB 0 by a canvas and match a transparent layer.
+  const transparentWhite = await rawRgbaPng(16, 16, [255, 255, 255, 0]);
+  const transparentBlack = await rawRgbaPng(16, 16, [0, 0, 0, 0]);
+  const bothTransparent = await splitCheckPixels(transparentWhite, [
+    transparentBlack,
+  ]);
+  assert.equal(bothTransparent.level, "close");
+  assert.ok(bothTransparent.overall < 0.5);
+}
+
+// splitCheckPixels: result equals a direct compareGrids/summarizeDiff call on
+// independently computed 256-side RGBA buffers.
+{
+  const quadrants = [
+    [255, 0, 0],
+    [0, 255, 0],
+    [0, 0, 255],
+    [255, 255, 0],
+  ];
+  const source = await quadrantPng(64, 64, quadrants);
+  const changed = await quadrantPng(64, 64, [
+    [255, 255, 255],
+    quadrants[1],
+    quadrants[2],
+    quadrants[3],
+  ]);
+  const layers = [changed];
+
+  const result = await splitCheckPixels(source, layers);
+
+  const canvasSize = 256;
+  const sourceRaw = await sharp(source)
+    .resize({ width: canvasSize, height: canvasSize, fit: "fill" })
+    .toColourspace("srgb")
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  zeroTransparentRgb(sourceRaw.data);
+  const sourceRgba = new Uint8ClampedArray(
+    sourceRaw.data.buffer,
+    sourceRaw.data.byteOffset,
+    sourceRaw.data.length,
+  );
+
+  const overlays = [];
+  for (const layer of layers) {
+    const raw = await sharp(layer)
+      .resize({ width: canvasSize, height: canvasSize, fit: "fill" })
+      .toColourspace("srgb")
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    overlays.push({
+      input: raw.data,
+      raw: { width: canvasSize, height: canvasSize, channels: 4 },
+      left: 0,
+      top: 0,
+    });
+  }
+  const layersPng = await sharp({
+    create: {
+      width: canvasSize,
+      height: canvasSize,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite(overlays)
+    .png()
+    .toBuffer();
+  const layersRaw = await sharp(layersPng)
+    .toColourspace("srgb")
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  zeroTransparentRgb(layersRaw.data);
+  const layersRgba = new Uint8ClampedArray(
+    layersRaw.data.buffer,
+    layersRaw.data.byteOffset,
+    layersRaw.data.length,
+  );
+
+  const expected = summarizeDiff(
+    compareGrids(sourceRgba, layersRgba, canvasSize, canvasSize, 8),
+  );
+  assert.deepEqual(result, {
+    level: expected.level,
+    overall: expected.overall,
+    regions: expected.regions,
+    shapeMismatch: null,
+  });
+
+  // Sanity check the raw helper against the implementation's own decode path.
+  const rawCheck = await rawRgba(
+    await createPng(1, 1, 4, { r: 255, g: 0, b: 0, alpha: 0 }),
+    1,
+    1,
+  );
+  assert.deepEqual(Array.from(rawCheck), [255, 0, 0, 0]);
+}
+
+// splitCheckPixels: layer count bounds and rejected SVG layers.
+{
+  const source = await createPng(16, 16, 3, { r: 1, g: 2, b: 3 });
+  await assert.rejects(
+    splitCheckPixels(source, []),
+    /between 1 and 16 layers/,
+  );
+  await assert.rejects(
+    splitCheckPixels(source, Array.from({ length: 17 }, () => source)),
+    /between 1 and 16 layers/,
+  );
+
+  const svg = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">' +
+      '<rect width="10" height="10" fill="red"/></svg>',
+  );
+  await assert.rejects(
+    splitCheckPixels(source, [svg]),
+    /unsupported image format/i,
+  );
+
+  const saved = IMAGE_LIMITS.maxTotalPixels;
+  try {
+    IMAGE_LIMITS.maxTotalPixels = 500;
+    await assert.rejects(
+      splitCheckPixels(source, [source]),
+      /Total decoded pixels 512 exceeds the maximum of 500 pixels/,
+    );
   } finally {
     IMAGE_LIMITS.maxTotalPixels = saved;
   }

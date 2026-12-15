@@ -1,6 +1,9 @@
 // Pure bytes-to-bytes image operations for the local MCP tools.
 // No file paths, no filesystem access, no metadata preserved.
 
+import { compareGrids, summarizeDiff } from "../../lib/grid-diff";
+import type { Level, Region } from "../../lib/grid-diff";
+
 export type ImageFormat = "png" | "jpeg";
 export type OutputExtension = "png" | "jpg";
 
@@ -100,6 +103,18 @@ export type ContactSheetResult = {
   ext: "png";
   columns: number;
   rows: number;
+};
+
+export type SplitCheckResult = {
+  level: Level;
+  overall: number;
+  regions: Region[];
+  shapeMismatch: {
+    sourceWidth: number;
+    sourceHeight: number;
+    layerWidth: number;
+    layerHeight: number;
+  } | null;
 };
 
 export const IMAGE_LIMITS = {
@@ -845,5 +860,151 @@ export async function contactSheet(
     ext: "png",
     columns,
     rows,
+  };
+}
+
+const SPLIT_CANVAS_LONGEST_SIDE = 256;
+const SPLIT_GRID = 8;
+const SPLIT_ASPECT_TOLERANCE = 0.02;
+
+function splitCanvasSize(
+  width: number,
+  height: number,
+): { width: number; height: number } {
+  const scale = SPLIT_CANVAS_LONGEST_SIDE / Math.max(width, height);
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+// Mirrors a 2D canvas store: fully transparent pixels are RGB 0,0,0, while
+// the compareGrids diff ignores alpha and compares RGB only.
+function canvasRgba(
+  data: Buffer,
+  info: { width: number; height: number; channels: number },
+  expectedWidth: number,
+  expectedHeight: number,
+  label: string,
+): Uint8ClampedArray {
+  if (info.width !== expectedWidth || info.height !== expectedHeight) {
+    throw new Error(
+      `${label} produced ${info.width}x${info.height}, expected ${expectedWidth}x${expectedHeight}`,
+    );
+  }
+  if (info.channels !== 4) {
+    throw new Error(
+      `${label} produced ${info.channels} channels, expected 4`,
+    );
+  }
+  for (let offset = 0; offset < data.length; offset += 4) {
+    if (data[offset + 3] === 0) {
+      data[offset] = 0;
+      data[offset + 1] = 0;
+      data[offset + 2] = 0;
+    }
+  }
+  return new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
+}
+
+export async function splitCheckPixels(
+  source: Buffer,
+  layers: Buffer[],
+): Promise<SplitCheckResult> {
+  if (!Array.isArray(layers)) {
+    throw new Error("Split check layers must be an array");
+  }
+  if (layers.length < 1 || layers.length > 16) {
+    throw new Error("Split check requires between 1 and 16 layers");
+  }
+  if (!Buffer.isBuffer(source)) {
+    throw new Error("Source image must be a Buffer");
+  }
+  for (let index = 0; index < layers.length; index += 1) {
+    if (!Buffer.isBuffer(layers[index])) {
+      throw new Error(`Layer ${index + 1} must be a Buffer`);
+    }
+  }
+
+  const sharp = await loadSharp();
+  const sourceInfo = await readInfo(sharp, source);
+  const layerInfos: ImageInfo[] = [];
+  let totalPixels = sourceInfo.width * sourceInfo.height;
+  for (const layer of layers) {
+    const info = await readInfo(sharp, layer);
+    layerInfos.push(info);
+    totalPixels += info.width * info.height;
+  }
+  validateTotalPixels(totalPixels);
+
+  const { width, height } = splitCanvasSize(
+    sourceInfo.width,
+    sourceInfo.height,
+  );
+
+  const sourceRaw = await sharp(source, decodeOptions())
+    .resize({ width, height, fit: "fill" })
+    .toColourspace("srgb")
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const sourceRgba = canvasRgba(
+    sourceRaw.data,
+    sourceRaw.info,
+    width,
+    height,
+    "Source",
+  );
+
+  const composited = await compositeLayers(
+    layers.map((bytes) => ({
+      bytes,
+      left: 0,
+      top: 0,
+      opacity: 1,
+      visible: true,
+    })),
+    { width, height, fit: "stretch" },
+  );
+  const layersRaw = await sharp(composited.bytes, decodeOptions())
+    .toColourspace("srgb")
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const layersRgba = canvasRgba(
+    layersRaw.data,
+    layersRaw.info,
+    width,
+    height,
+    "Layers",
+  );
+
+  const summary = summarizeDiff(
+    compareGrids(sourceRgba, layersRgba, width, height, SPLIT_GRID),
+  );
+
+  let shapeMismatch: SplitCheckResult["shapeMismatch"] = null;
+  const firstLayer = layerInfos[0];
+  if (sourceInfo.width > 0 && sourceInfo.height > 0) {
+    const sourceAspect = sourceInfo.width / sourceInfo.height;
+    const layerAspect = firstLayer.width / firstLayer.height;
+    if (
+      Math.abs(layerAspect - sourceAspect) / sourceAspect >
+      SPLIT_ASPECT_TOLERANCE
+    ) {
+      shapeMismatch = {
+        sourceWidth: sourceInfo.width,
+        sourceHeight: sourceInfo.height,
+        layerWidth: firstLayer.width,
+        layerHeight: firstLayer.height,
+      };
+    }
+  }
+
+  return {
+    level: summary.level,
+    overall: summary.overall,
+    regions: summary.regions,
+    shapeMismatch,
   };
 }
