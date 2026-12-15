@@ -6,7 +6,7 @@ Status: new. The tools are tested with a stubbed model and over real stdio, but 
 
 ## Install
 
-Needs Node 20 or newer. From a clone of the repo:
+Needs Node 20.9 or newer. From a clone of the repo:
 
 ```bash
 npm install            # root: provides tsc and @types/node
@@ -53,13 +53,13 @@ Keys are read from the environment only. Never put them in a file in this repo.
 
 ## Tools
 
-Every tool takes file paths, writes new PNG, JPEG or SVG files, and returns the written paths, their sizes and the cost. No image data is returned to the agent. Every call is a paid provider call.
+Paid tools take file paths, call a model provider, write new PNG, JPEG or SVG files, and return the written paths, their sizes and the cost. No image data is returned to the agent. The local image tools run on this machine for $0 and never touch the spend cap.
 
 | Tool | Inputs | What it does |
 | --- | --- | --- |
 | `pentimento_split` | `path`, `parts` (3 to 6, default 4), `prompt?`, `size` | Splits one image into registered full-canvas layers. One file per layer. |
 | `pentimento_transparent` | `prompt`, `size`, `aspectRatio?` | Generates a PNG with a transparent background from text. |
-| `pentimento_edit` | `path`, `prompt`, `references?` (up to 6), `size` | Edits an image with a prompt and optional reference images. The aspect ratio is picked from the input's real size. The result is not resized; the reply says if the ratio was snapped. |
+| `pentimento_edit` | `path`, `prompt`, `references?` (up to 6), `size`, `resizeToInput?` (default false) | Edits an image with a prompt and optional reference images. The aspect ratio is picked from the input's real size. The result is written at the returned size unless `resizeToInput` is true, which resizes the first result to the input's pixel size (stretching if the ratios differ, the reply says by how much); if the resize fails the original is written with a note. |
 | `pentimento_mask_edit` | `path`, `maskPath`, `prompt`, `size` | Edits only the white area of a PNG mask. Google only. |
 | `pentimento_cutout` | `path`, `objects` (1 to 6 names), `size` | One transparent PNG per named object. Google only. |
 | `pentimento_map` | `path`, `kind` (`depth` or `normals`), `size` | Depth or normals map as a PNG. Google only. |
@@ -67,9 +67,27 @@ Every tool takes file paths, writes new PNG, JPEG or SVG files, and returns the 
 | `pentimento_svg` | `prompt`, `size`, `aspectRatio?` | Creates an SVG from text (experimental, never run live). Writes the SVG and any raster preview; an SVG that is not valid or contains active content (a script, an event handler or a javascript: link) is refused. Google only. |
 | `pentimento_estimate` | `tool`, `size?`, `parts?`, `references?`, `objects?`, `images?`, `kind?` | Estimates what a call would cost before spending; reads no files, calls no provider and leaves the session spend unchanged. |
 
-`size` is `1K`, `2K` or `4K` (default `2K`; upscale takes `2K` or `4K`). All tools also take an optional `outputDir`.
+`size` is `1K`, `2K` or `4K` (default `2K`; upscale takes `2K` or `4K`). Writing tools also take an optional `outputDir`.
 
-Not included: the image and split checks, saved projects and export. They depend on the browser; the files are already on disk here.
+Local image tools (free):
+
+| Tool | Inputs | What it does |
+| --- | --- | --- |
+| `pentimento_image_info` | `paths` (1 to 24) | Reads the format, pixel size and alpha flag of each PNG or JPEG. Writes nothing. |
+| `pentimento_resize` | `path`, `width?` (1 to 12000), `height?` (1 to 12000; at least one is required), `fit` (`inside`, `fill`, `cover` or `contain`, default `inside`), `format?` (`png` or `jpeg`), `quality` (1 to 100, default 90), `background` (`#RRGGBB`, default `#ffffff`) | Resizes to the requested width and/or height and writes a new file. `format` defaults to the input's, and `background` is used only when flattening transparency to JPEG. |
+| `pentimento_crop` | `path`, `left` (0 or more), `top` (0 or more), `width` (1 or more), `height` (1 or more) | Crops to the rectangle and writes a new file in the same format. A box outside the image is an error. |
+| `pentimento_trim` | `path`, `alphaThreshold` (0 to 254, default 0), `padding` (0 to 512, default 0) | Finds the bounding box of the non-transparent pixels by scanning alpha and writes a PNG. Fails if there is no alpha channel or the image is fully transparent. |
+| `pentimento_composite` | `layers` (1 to 16; each `path`, `left` default 0, `top` default 0, `opacity` 0 to 1 default 1, `visible` default true), `width?` (1 or more), `height?` (1 or more), `fit` (`stretch` or `none`, default `stretch`) | Stacks layers bottom first onto one canvas and writes a PNG. The canvas defaults to the first layer's size; `stretch` stretches every layer and needs zero offsets, `none` places layers at their own size and offset clipped to the canvas. |
+| `pentimento_contact_sheet` | `paths` (1 to 24), `columns` (1 to 8, default ceil(sqrt n)), `cell` (64 to 1024, default 256), `gap` (0 to 64, default 8), `background` (`white`, `black` or `transparent`, default `white`) | Fits the images into square cells in a grid and writes one PNG. No text labels. |
+| `pentimento_split_check` | `sourcePath`, `layerPaths` (1 to 16) | Compares a source image with split layers on a 256 px canvas over an 8x8 grid and reports the difference and any shape mismatch. Writes nothing. |
+
+Not included: saved projects and export (browser storage); the image and split checks are covered by `pentimento_image_info` and `pentimento_split_check`.
+
+## Local image limits and licence
+
+Local image tools read PNG and JPEG only, at most 40 MP per image, 12000 px per side and 64 MP total across the layers of one composite. EXIF orientation is not applied, metadata is not kept, and animated images are not supported.
+
+The image library is sharp, whose prebuilt libvips binaries are LGPL-3.0-or-later; they are used unmodified and dynamically linked. The repo itself stays MIT.
 
 ## Using only Kie
 
