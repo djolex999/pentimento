@@ -1,0 +1,485 @@
+import assert from "node:assert/strict";
+import { deflateSync } from "node:zlib";
+import sharp from "sharp";
+import {
+  IMAGE_LIMITS,
+  cropImage,
+  inspectImage,
+  resizeImage,
+  trimAlpha,
+} from "../dist/mcp/src/image-ops.js";
+
+async function createPng(width, height, channels, background) {
+  return sharp({ create: { width, height, channels, background } })
+    .png()
+    .toBuffer();
+}
+
+async function rawPixels(bytes) {
+  const { data, info } = await sharp(bytes)
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  return { data, width: info.width, height: info.height, channels: info.channels };
+}
+
+function pixelAt(raw, x, y) {
+  const offset = (y * raw.width + x) * raw.channels;
+  return [raw.data[offset], raw.data[offset + 1], raw.data[offset + 2]];
+}
+
+function assertPixelNear(actual, expected, tolerance = 8) {
+  for (let i = 0; i < 3; i += 1) {
+    assert.ok(
+      Math.abs(actual[i] - expected[i]) <= tolerance,
+      `pixel channel ${i}: expected ${expected[i]}, got ${actual[i]}`,
+    );
+  }
+}
+
+function crc32(buf) {
+  let crc = 0xffffffff;
+  for (const byte of buf) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+  }
+  return (~crc) >>> 0;
+}
+
+function pngChunk(type, data) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const typeAndData = Buffer.concat([
+    Buffer.from(type, "ascii"),
+    data,
+  ]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(typeAndData));
+  return Buffer.concat([length, typeAndData, crc]);
+}
+
+// A valid 1x1 PNG whose IHDR claims a huge size.
+function pngClaimingSize(width, height) {
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  const pixel = Buffer.from([0, 255, 0, 0, 255]);
+  return Buffer.concat([
+    signature,
+    pngChunk("IHDR", ihdr),
+    pngChunk("IDAT", deflateSync(pixel)),
+    pngChunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+// inspectImage.
+{
+  const opaquePng = await createPng(8, 6, 3, { r: 10, g: 20, b: 30 });
+  assert.deepEqual(await inspectImage(opaquePng), {
+    type: "png",
+    width: 8,
+    height: 6,
+    hasAlpha: false,
+  });
+
+  const alphaPng = await createPng(4, 2, 4, {
+    r: 255,
+    g: 0,
+    b: 0,
+    alpha: 0.5,
+  });
+  assert.deepEqual(await inspectImage(alphaPng), {
+    type: "png",
+    width: 4,
+    height: 2,
+    hasAlpha: true,
+  });
+
+  const jpeg = await sharp({
+    create: {
+      width: 5,
+      height: 3,
+      channels: 3,
+      background: { r: 0, g: 255, b: 0 },
+    },
+  })
+    .jpeg()
+    .toBuffer();
+  assert.deepEqual(await inspectImage(jpeg), {
+    type: "jpeg",
+    width: 5,
+    height: 3,
+    hasAlpha: false,
+  });
+}
+
+// resizeImage sizes for every fit option.
+{
+  const input = await createPng(8, 6, 3, { r: 10, g: 20, b: 30 });
+  const cases = [
+    [{ width: 4, height: 4, fit: "inside" }, 4, 3],
+    [{ width: 4, height: 4, fit: "cover" }, 4, 4],
+    [{ width: 4, height: 4, fit: "contain" }, 4, 4],
+    [{ width: 4, height: 4, fit: "fill" }, 4, 4],
+    [{ width: 4, fit: "inside" }, 4, 3],
+    [{ width: 4, fit: "cover" }, 4, 3],
+    [{ width: 4, fit: "contain" }, 4, 3],
+    [{ width: 4, fit: "fill" }, 4, 6],
+    [{ height: 3, fit: "inside" }, 4, 3],
+    [{ height: 3, fit: "fill" }, 8, 3],
+  ];
+  for (const [options, expectedWidth, expectedHeight] of cases) {
+    const result = await resizeImage(input, options);
+    assert.equal(result.width, expectedWidth, JSON.stringify(options));
+    assert.equal(result.height, expectedHeight, JSON.stringify(options));
+    assert.equal(result.ext, "png");
+    const info = await inspectImage(result.bytes);
+    assert.equal(info.type, "png");
+    assert.equal(info.width, expectedWidth);
+    assert.equal(info.height, expectedHeight);
+  }
+
+  // Half-pixel rounding matches sharp/libvips.
+  const half = await resizeImage(
+    await createPng(4, 3, 3, { r: 1, g: 2, b: 3 }),
+    { width: 6, fit: "inside" },
+  );
+  assert.equal(half.width, 6);
+  assert.equal(half.height, 5);
+
+  await assert.rejects(
+    resizeImage(input, { fit: "inside" }),
+    /At least one of width or height is required/,
+  );
+}
+
+// JPEG output has no alpha and flattens onto the background.
+{
+  const transparent = await createPng(2, 2, 4, {
+    r: 0,
+    g: 0,
+    b: 0,
+    alpha: 0,
+  });
+  const result = await resizeImage(transparent, {
+    width: 2,
+    height: 2,
+    fit: "fill",
+    format: "jpeg",
+    quality: 95,
+    background: "#00ff00",
+  });
+  assert.equal(result.ext, "jpg");
+  const info = await inspectImage(result.bytes);
+  assert.equal(info.type, "jpeg");
+  assert.equal(info.hasAlpha, false);
+  const raw = await rawPixels(result.bytes);
+  assert.equal(raw.channels, 3);
+  assertPixelNear(pixelAt(raw, 0, 0), [0, 255, 0], 12);
+  assertPixelNear(pixelAt(raw, 1, 1), [0, 255, 0], 12);
+}
+
+// cropImage pixels, format preservation and out-of-bounds errors.
+{
+  const overlay = await createPng(2, 2, 3, { r: 0, g: 255, b: 0 });
+  const fixture = await sharp({
+    create: {
+      width: 6,
+      height: 5,
+      channels: 3,
+      background: { r: 255, g: 0, b: 0 },
+    },
+  })
+    .composite([{ input: overlay, left: 2, top: 1 }])
+    .png()
+    .toBuffer();
+
+  const green = await cropImage(fixture, {
+    left: 2,
+    top: 1,
+    width: 2,
+    height: 2,
+  });
+  assert.equal(green.width, 2);
+  assert.equal(green.height, 2);
+  assert.equal(green.ext, "png");
+  const greenInfo = await inspectImage(green.bytes);
+  assert.equal(greenInfo.type, "png");
+  const greenRaw = await rawPixels(green.bytes);
+  for (let y = 0; y < 2; y += 1) {
+    for (let x = 0; x < 2; x += 1) {
+      assertPixelNear(pixelAt(greenRaw, x, y), [0, 255, 0], 2);
+    }
+  }
+
+  const red = await cropImage(fixture, {
+    left: 0,
+    top: 0,
+    width: 1,
+    height: 1,
+  });
+  const redRaw = await rawPixels(red.bytes);
+  assertPixelNear(pixelAt(redRaw, 0, 0), [255, 0, 0], 2);
+
+  await assert.rejects(
+    cropImage(fixture, { left: 4, top: 4, width: 3, height: 2 }),
+    (error) =>
+      error instanceof Error &&
+      error.message === "Crop box 4,4 3x2 is outside the 6x5 image",
+  );
+  await assert.rejects(
+    cropImage(fixture, { left: -1, top: 0, width: 2, height: 2 }),
+    /Crop box -1,0 2x2 is outside the 6x5 image/,
+  );
+
+  const jpeg = await sharp({
+    create: {
+      width: 4,
+      height: 4,
+      channels: 3,
+      background: { r: 0, g: 0, b: 255 },
+    },
+  })
+    .jpeg()
+    .toBuffer();
+  const jpegCrop = await cropImage(jpeg, {
+    left: 1,
+    top: 1,
+    width: 2,
+    height: 2,
+  });
+  assert.equal(jpegCrop.ext, "jpg");
+  assert.equal((await inspectImage(jpegCrop.bytes)).type, "jpeg");
+}
+
+// trimAlpha exact bounding box, offsets, padding and threshold.
+{
+  const magenta = await createPng(3, 4, 4, {
+    r: 255,
+    g: 0,
+    b: 255,
+    alpha: 1,
+  });
+  const fixture = await sharp({
+    create: {
+      width: 10,
+      height: 8,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([{ input: magenta, left: 2, top: 3 }])
+    .png()
+    .toBuffer();
+
+  const trimmed = await trimAlpha(fixture, { alphaThreshold: 0, padding: 0 });
+  assert.equal(trimmed.width, 3);
+  assert.equal(trimmed.height, 4);
+  assert.equal(trimmed.left, 2);
+  assert.equal(trimmed.top, 3);
+  assert.equal(trimmed.originalWidth, 10);
+  assert.equal(trimmed.originalHeight, 8);
+  const trimmedInfo = await inspectImage(trimmed.bytes);
+  assert.equal(trimmedInfo.type, "png");
+  assert.equal(trimmedInfo.width, 3);
+  assert.equal(trimmedInfo.height, 4);
+  const trimmedRaw = await rawPixels(trimmed.bytes);
+  assertPixelNear(pixelAt(trimmedRaw, 1, 1), [255, 0, 255], 2);
+
+  const padded = await trimAlpha(fixture, { alphaThreshold: 0, padding: 1 });
+  assert.equal(padded.width, 5);
+  assert.equal(padded.height, 6);
+  assert.equal(padded.left, 1);
+  assert.equal(padded.top, 2);
+  assert.equal(padded.originalWidth, 10);
+  assert.equal(padded.originalHeight, 8);
+  const paddedRaw = await rawPixels(padded.bytes);
+  assert.equal(paddedRaw.data[3], 0);
+  assertPixelNear(pixelAt(paddedRaw, 1, 1), [255, 0, 255], 2);
+
+  // Low alpha on the left, higher alpha on the right.
+  const low = await sharp({
+    create: {
+      width: 2,
+      height: 4,
+      channels: 4,
+      background: { r: 255, g: 0, b: 0, alpha: 50 / 255 },
+    },
+  })
+    .png()
+    .toBuffer();
+  const high = await sharp({
+    create: {
+      width: 2,
+      height: 4,
+      channels: 4,
+      background: { r: 0, g: 255, b: 0, alpha: 200 / 255 },
+    },
+  })
+    .png()
+    .toBuffer();
+  const thresholdFixture = await sharp({
+    create: {
+      width: 8,
+      height: 4,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite([
+      { input: low, left: 0, top: 0 },
+      { input: high, left: 5, top: 0 },
+    ])
+    .png()
+    .toBuffer();
+  const thresholded = await trimAlpha(thresholdFixture, {
+    alphaThreshold: 100,
+    padding: 0,
+  });
+  assert.equal(thresholded.left, 5);
+  assert.equal(thresholded.top, 0);
+  assert.equal(thresholded.width, 2);
+  assert.equal(thresholded.height, 4);
+
+  const allTransparent = await createPng(4, 4, 4, {
+    r: 0,
+    g: 0,
+    b: 0,
+    alpha: 0,
+  });
+  assert.equal((await inspectImage(allTransparent)).hasAlpha, true);
+  await assert.rejects(trimAlpha(allTransparent), /fully transparent/);
+
+  const opaque = await createPng(4, 4, 3, { r: 1, g: 2, b: 3 });
+  await assert.rejects(trimAlpha(opaque), /no alpha channel/);
+}
+
+// EXIF metadata is stripped from output.
+{
+  const exifInput = await sharp({
+    create: {
+      width: 4,
+      height: 4,
+      channels: 3,
+      background: { r: 10, g: 20, b: 30 },
+    },
+  })
+    .jpeg()
+    .withExif({
+      IFD0: {
+        Copyright: "secret-copyright",
+        ImageDescription: "secret-description",
+      },
+    })
+    .toBuffer();
+  const inputMeta = await sharp(exifInput).metadata();
+  assert.ok(inputMeta.exif && inputMeta.exif.length > 0);
+
+  const asJpeg = await resizeImage(exifInput, {
+    width: 2,
+    fit: "inside",
+    format: "jpeg",
+  });
+  const jpegMeta = await sharp(asJpeg.bytes).metadata();
+  assert.equal(jpegMeta.exif, undefined);
+  assert.equal(jpegMeta.hasProfile, false);
+  assert.equal(asJpeg.bytes.includes(Buffer.from("secret-copyright")), false);
+
+  const asPng = await resizeImage(exifInput, {
+    width: 2,
+    fit: "inside",
+    format: "png",
+  });
+  const pngMeta = await sharp(asPng.bytes).metadata();
+  assert.equal(pngMeta.exif, undefined);
+  assert.equal(pngMeta.hasProfile, false);
+}
+
+// EXIF orientation is not applied.
+{
+  const oriented = await sharp({
+    create: {
+      width: 4,
+      height: 2,
+      channels: 3,
+      background: { r: 100, g: 100, b: 100 },
+    },
+  })
+    .withMetadata({ orientation: 6 })
+    .jpeg()
+    .toBuffer();
+  const info = await inspectImage(oriented);
+  assert.equal(info.width, 4);
+  assert.equal(info.height, 2);
+  const resized = await resizeImage(oriented, { width: 2, fit: "inside" });
+  assert.equal(resized.width, 2);
+  assert.equal(resized.height, 1);
+}
+
+// A hand-made PNG header claiming 100000x100000 is rejected by the pixel limit.
+{
+  const huge = pngClaimingSize(100000, 100000);
+  await assert.rejects(inspectImage(huge), /pixel limit/i);
+  await assert.rejects(
+    resizeImage(huge, { width: 100, fit: "inside" }),
+    /pixel limit/i,
+  );
+}
+
+// SVG text and GIF bytes are rejected: only PNG and JPEG loaders are unblocked.
+{
+  const svg = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">' +
+      '<rect width="10" height="10" fill="red"/></svg>',
+  );
+  const gif = Buffer.from(
+    "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+    "base64",
+  );
+  for (const bad of [svg, gif]) {
+    await assert.rejects(inspectImage(bad), /unsupported image format/i);
+    await assert.rejects(
+      resizeImage(bad, { width: 2, fit: "inside" }),
+      /unsupported image format/i,
+    );
+  }
+}
+
+// Lowering the limits rejects over-limit resize output before allocation.
+{
+  const original = {
+    maxPixels: IMAGE_LIMITS.maxPixels,
+    maxSide: IMAGE_LIMITS.maxSide,
+  };
+  const input = await createPng(4, 4, 3, { r: 10, g: 20, b: 30 });
+  try {
+    IMAGE_LIMITS.maxPixels = 20;
+    await assert.rejects(
+      resizeImage(input, { width: 5, height: 5, fit: "fill" }),
+      /exceeds the maximum of 20 pixels/,
+    );
+
+    IMAGE_LIMITS.maxPixels = original.maxPixels;
+    IMAGE_LIMITS.maxSide = 5;
+    await assert.rejects(
+      resizeImage(input, { width: 6, height: 6, fit: "fill" }),
+      /exceeds the maximum side of 5 px/,
+    );
+  } finally {
+    IMAGE_LIMITS.maxPixels = original.maxPixels;
+    IMAGE_LIMITS.maxSide = original.maxSide;
+  }
+  const afterRestore = await resizeImage(input, {
+    width: 6,
+    height: 6,
+    fit: "fill",
+  });
+  assert.equal(afterRestore.width, 6);
+  assert.equal(afterRestore.height, 6);
+}
+
+console.log("image-ops checks passed");
