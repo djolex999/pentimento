@@ -53,7 +53,7 @@ Keys are read from the environment only. Never put them in a file in this repo.
 
 ## Tools
 
-Every tool takes file paths, writes new PNG (or JPEG) files, and returns the written paths, their sizes and the cost. No image data is returned to the agent. Every call is a paid provider call.
+Every tool takes file paths, writes new PNG, JPEG or SVG files, and returns the written paths, their sizes and the cost. No image data is returned to the agent. Every call is a paid provider call.
 
 | Tool | Inputs | What it does |
 | --- | --- | --- |
@@ -64,14 +64,16 @@ Every tool takes file paths, writes new PNG (or JPEG) files, and returns the wri
 | `pentimento_cutout` | `path`, `objects` (1 to 6 names), `size` | One transparent PNG per named object. Google only. |
 | `pentimento_map` | `path`, `kind` (`depth` or `normals`), `size` | Depth or normals map as a PNG. Google only. |
 | `pentimento_upscale` | `paths` (1 to 14), `size` (`2K` or `4K`) | Upscales each image; one output per input, same order. Google only. |
+| `pentimento_svg` | `prompt`, `size`, `aspectRatio?` | Creates an SVG from text (experimental, never run live). Writes the SVG and any raster preview; an SVG that is not valid or contains active content (a script, an event handler or a javascript: link) is refused. Google only. |
+| `pentimento_estimate` | `tool`, `size?`, `parts?`, `references?`, `objects?`, `images?`, `kind?` | Estimates what a call would cost before spending; reads no files, calls no provider and leaves the session spend unchanged. |
 
 `size` is `1K`, `2K` or `4K` (default `2K`; upscale takes `2K` or `4K`). All tools also take an optional `outputDir`.
 
-Not included: Create SVG, the image and split checks, saved projects and export. They depend on the browser; the files are already on disk here.
+Not included: the image and split checks, saved projects and export. They depend on the browser; the files are already on disk here.
 
 ## Using only Kie
 
-Set `NB3_PROVIDER=kie` and `KIE_API_KEY` and leave `GEMINI_API_KEY` unset to run without a Google key. That covers three tools: `pentimento_transparent`, `pentimento_split` and `pentimento_edit`. The other four (`pentimento_cutout`, `pentimento_map`, `pentimento_upscale`, `pentimento_mask_edit`) run on Google only; without `GEMINI_API_KEY` they fail with a message saying so, before any provider call, and the spend cap is untouched.
+Set `NB3_PROVIDER=kie` and `KIE_API_KEY` and leave `GEMINI_API_KEY` unset to run without a Google key. That covers three tools: `pentimento_transparent`, `pentimento_split` and `pentimento_edit`. The other five (`pentimento_cutout`, `pentimento_map`, `pentimento_upscale`, `pentimento_mask_edit`, `pentimento_svg`) run on Google only; without `GEMINI_API_KEY` they fail with a message saying so, before any provider call, and the spend cap is untouched.
 
 Kie and Google are the same model but not identical output. Kie edit returned a JPEG and its split layers came back at a slightly different size than the input. In one 2026-12-13 run Kie cost about $0.02 per 1K image against about $0.04 or more on Google (Kie reports its own cost; Google's is computed from tokens). Neither figure has been checked against a billing page.
 

@@ -39,6 +39,7 @@ for (const op of [
   "edit",
   "mask",
   "cutout",
+  "svg",
 ]) {
   assert.equal(
     estimateOpCostUsd({ op, size: "1K", inputImages: 1, outputImages: 1 }),
@@ -46,6 +47,19 @@ for (const op of [
     `${op} 1K estimate`,
   );
 }
+
+// SVG returns an SVG plus a possible raster preview and uses the default
+// thinking margin.
+assert.equal(
+  estimateOpCostUsd({
+    op: "svg",
+    size: "2K",
+    inputImages: 0,
+    outputImages: 2,
+  }),
+  expected("2K", 0, 2),
+  "svg 2K estimate",
+);
 
 // Depth and normals use high thinking: a larger margin, and the 1K estimate
 // must cover the real 2026-12-13 costs ($0.18 depth, $0.12 normals).

@@ -174,12 +174,21 @@ Agents can run the same operations on image files through a local MCP server: se
 npm run lint
 npx tsc --noEmit
 npm run build
-node --experimental-strip-types scripts/grid-diff.check.mjs
-node --experimental-strip-types scripts/cost.check.mjs
-node --experimental-strip-types scripts/kie.check.mjs
-node --experimental-strip-types scripts/zip.check.mjs   # needs the unzip command
-node --experimental-strip-types scripts/presets.check.mjs
+node --experimental-strip-types --no-warnings scripts/aspect.check.mjs
+node --experimental-strip-types --no-warnings scripts/cost.check.mjs
+node --experimental-strip-types --no-warnings scripts/grid-diff.check.mjs
+node --experimental-strip-types --no-warnings scripts/image-size.check.mjs
+node --experimental-strip-types --no-warnings scripts/kie.check.mjs
+node --experimental-strip-types --no-warnings scripts/nb3.check.mjs
+node --experimental-strip-types --no-warnings scripts/nb3-validate.check.mjs
+node --experimental-strip-types --no-warnings scripts/presets.check.mjs
+node --experimental-strip-types --no-warnings scripts/project-model.check.mjs
+node --experimental-strip-types --no-warnings scripts/zip.check.mjs   # needs the unzip command
+npm install --prefix mcp
+npm run check --prefix mcp
 ```
+
+On a fresh clone `npx tsc --noEmit` fails until the first `npm run build`, because Next.js generates some route types (such as LayoutProps) during a build. The type-stripping checks need Node 22 (Node 26 rejects them with "options.mode must be 'strip'"); check with `node --version`. Tested on Node 22.
 
 Built with Next.js (App Router), React, TypeScript, Tailwind CSS and react-konva.
 

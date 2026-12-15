@@ -43,7 +43,8 @@ export function estimateOpCostUsd(input: {
     | "cutout"
     | "depth"
     | "normals"
-    | "upscale";
+    | "upscale"
+    | "svg";
   size: "1K" | "2K" | "4K";
   inputImages: number;
   outputImages: number;

@@ -79,24 +79,27 @@ async function inMemoryRoundtrip() {
 
   try {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 7, "expected 7 tools");
+    assert.equal(tools.length, 9, "expected 9 tools");
     assert.deepEqual(
       tools.map((tool) => tool.name).sort(),
       [
         "pentimento_cutout",
         "pentimento_edit",
+        "pentimento_estimate",
         "pentimento_map",
         "pentimento_mask_edit",
         "pentimento_split",
+        "pentimento_svg",
         "pentimento_transparent",
         "pentimento_upscale",
       ].sort(),
     );
     for (const tool of tools) {
-      assert.equal(tool.annotations?.readOnlyHint, false, tool.name);
+      const isEstimate = tool.name === "pentimento_estimate";
+      assert.equal(tool.annotations?.readOnlyHint, isEstimate, tool.name);
       assert.equal(tool.annotations?.destructiveHint, false, tool.name);
-      assert.equal(tool.annotations?.idempotentHint, false, tool.name);
-      assert.equal(tool.annotations?.openWorldHint, true, tool.name);
+      assert.equal(tool.annotations?.idempotentHint, isEstimate, tool.name);
+      assert.equal(tool.annotations?.openWorldHint, !isEstimate, tool.name);
       assert.equal(typeof tool.description, "string", tool.name);
       assert.ok(tool.description.length > 0, tool.name);
       assert.equal(tool.inputSchema.type, "object", tool.name);
@@ -107,6 +110,8 @@ async function inMemoryRoundtrip() {
     assert.ok(splitTool.inputSchema.properties.parts, "split exposes parts");
     const upscaleTool = tools.find((tool) => tool.name === "pentimento_upscale");
     assert.ok(upscaleTool.inputSchema.properties.paths, "upscale exposes paths");
+    const estimateTool = tools.find((tool) => tool.name === "pentimento_estimate");
+    assert.ok(estimateTool.inputSchema.properties.tool, "estimate exposes tool");
 
     const out = path.join(root, "split-out");
     const split = await client.callTool({
@@ -247,7 +252,7 @@ async function stdioSmoke() {
         "\n",
     );
     const listed = await waitForResponse(2);
-    assert.equal(listed.result.tools.length, 7);
+    assert.equal(listed.result.tools.length, 9);
 
     assert.equal(protocolError, null, "stdout must contain only JSON-RPC lines");
     assert.equal(stdoutLines.length, 2, "stdout must carry only protocol replies");

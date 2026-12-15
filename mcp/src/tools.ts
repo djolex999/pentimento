@@ -57,9 +57,102 @@ type CostOp =
   | "cutout"
   | "depth"
   | "normals"
-  | "upscale";
+  | "upscale"
+  | "svg";
 
 type CostSize = "1K" | "2K" | "4K";
+
+const TOOL_NAMES = [
+  "pentimento_split",
+  "pentimento_transparent",
+  "pentimento_edit",
+  "pentimento_mask_edit",
+  "pentimento_cutout",
+  "pentimento_map",
+  "pentimento_upscale",
+  "pentimento_svg",
+] as const;
+
+type CostSpec = {
+  op: CostOp;
+  size: CostSize;
+  inputImages: number;
+  outputImages: number;
+};
+
+type CostToolInput =
+  | { tool: "pentimento_split"; size: CostSize; parts: number }
+  | { tool: "pentimento_transparent"; size: CostSize }
+  | { tool: "pentimento_edit"; size: CostSize; references: number }
+  | { tool: "pentimento_mask_edit"; size: CostSize }
+  | { tool: "pentimento_cutout"; size: CostSize; objects: number }
+  | { tool: "pentimento_map"; size: CostSize; kind: "depth" | "normals" }
+  | { tool: "pentimento_upscale"; size: CostSize; images: number }
+  | { tool: "pentimento_svg"; size: CostSize };
+
+// The single source of per-tool op and image counts, shared by the handlers
+// and pentimento_estimate so the two cannot drift.
+export function costForTool(input: CostToolInput): CostSpec {
+  switch (input.tool) {
+    case "pentimento_split":
+      return {
+        op: "layers",
+        size: input.size,
+        inputImages: 1,
+        outputImages: input.parts,
+      };
+    case "pentimento_transparent":
+      return {
+        op: "transparent",
+        size: input.size,
+        inputImages: 0,
+        outputImages: 1,
+      };
+    case "pentimento_edit":
+      return {
+        op: "edit",
+        size: input.size,
+        inputImages: 1 + input.references,
+        outputImages: 1,
+      };
+    case "pentimento_mask_edit":
+      return {
+        op: "mask",
+        size: input.size,
+        inputImages: 2,
+        outputImages: 1,
+      };
+    case "pentimento_cutout":
+      return {
+        op: "cutout",
+        size: input.size,
+        inputImages: 1,
+        outputImages: input.objects,
+      };
+    case "pentimento_map":
+      return {
+        op: input.kind,
+        size: input.size,
+        inputImages: 1,
+        outputImages: 1,
+      };
+    case "pentimento_upscale":
+      return {
+        op: "upscale",
+        size: input.size,
+        inputImages: input.images,
+        outputImages: input.images,
+      };
+    case "pentimento_svg":
+      return {
+        op: "svg",
+        size: input.size,
+        inputImages: 0,
+        // shortcut: svg returns an SVG plus a raster preview; cost not measured live, upper bound
+        outputImages: 2,
+      };
+  }
+}
 
 type LoadedImage = {
   image: Nb3Image;
@@ -84,12 +177,29 @@ const TOOL_ANNOTATIONS: ToolAnnotations = {
   openWorldHint: true,
 };
 
+const ESTIMATE_ANNOTATIONS: ToolAnnotations = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
 const sizeSchema = z.enum(["1K", "2K", "4K"]).default("2K");
 const upscaleSizeSchema = z.enum(["2K", "4K"]).default("2K");
 const aspectRatioSchema = z.string().refine(
   (value) => SUPPORTED_ASPECT_RATIOS.includes(value),
   { message: `aspectRatio must be one of: ${SUPPORTED_ASPECT_RATIOS.join(", ")}` },
 );
+
+const estimateInputSchema = z.object({
+  tool: z.enum(TOOL_NAMES),
+  size: sizeSchema,
+  parts: z.number().int().min(3).max(6).default(4),
+  references: z.number().int().min(0).max(6).default(0),
+  objects: z.number().int().min(1).max(6).default(2),
+  images: z.number().int().min(1).max(14).default(1),
+  kind: z.enum(["depth", "normals"]).default("depth"),
+});
 
 function errorResult(text: string): ToolResult {
   return { isError: true, content: [{ type: "text", text }] };
@@ -129,6 +239,7 @@ function defineTool<TArgs>(definition: {
   title: string;
   description: string;
   inputSchema: z.ZodType<TArgs>;
+  annotations?: ToolAnnotations;
   handler: (args: TArgs, extra: ToolExtra) => Promise<ToolResult>;
 }): ToolDefinition {
   return {
@@ -136,7 +247,7 @@ function defineTool<TArgs>(definition: {
     title: definition.title,
     description: definition.description,
     inputSchema: definition.inputSchema,
-    annotations: TOOL_ANNOTATIONS,
+    annotations: definition.annotations ?? TOOL_ANNOTATIONS,
     handler: async (rawArgs, extra) => {
       try {
         // The SDK validates first; parsing again only gives the handler a typed
@@ -222,12 +333,7 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
     outputDir?: string;
     stems: string[];
     expectedCount?: number;
-    cost: {
-      op: CostOp;
-      size: CostSize;
-      inputImages: number;
-      outputImages: number;
-    };
+    cost: CostSpec;
     editNote?: { ratio: string; stretch: number };
   }): Promise<ToolResult> {
     // Resolve (and path-guard) the output folder BEFORE spending anything:
@@ -275,23 +381,53 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
       Number.isFinite(reported) && reported >= 0 ? reported : estimate;
     reservation.settle(actualCost);
 
-    const prepared = result.images.map((image) => {
-      const bytes = Buffer.from(image.data, "base64");
-      const size = readImageSize(bytes);
-      return {
-        image,
-        bytes,
-        width: size.width,
-        height: size.height,
-      };
-    });
+    type PreparedImage =
+      | {
+          kind: "raster";
+          image: Nb3Image;
+          bytes: Buffer;
+          width: number;
+          height: number;
+        }
+      | { kind: "svg"; image: Nb3Image; bytes: Buffer };
 
-    const written: {
-      filePath: string;
-      width: number;
-      height: number;
-      byteLength: number;
-    }[] = [];
+    // Validate every image before writing any file, so a bad SVG returned in
+    // the same call cannot leave a partial set of outputs behind.
+    const prepared: PreparedImage[] = result.images.map(
+      (image): PreparedImage => {
+        const bytes = Buffer.from(image.data, "base64");
+        if (image.mime.toLowerCase().includes("svg")) {
+          const text = bytes.toString("utf8");
+          if (!text.includes("<svg")) {
+            throw new Error(
+              "The model returned an SVG file that is not valid SVG",
+            );
+          }
+          // Active content: a script element, an event-handler attribute
+          // (onload=, onclick=...) or a javascript: link.
+          if (/<script|\son[a-z]+\s*=|javascript:/i.test(text)) {
+            throw new Error(
+              "The SVG contained active content (a script, an event handler or a javascript: link) and was not written",
+            );
+          }
+          return { kind: "svg", image, bytes };
+        }
+        const size = readImageSize(bytes);
+        return {
+          kind: "raster",
+          image,
+          bytes,
+          width: size.width,
+          height: size.height,
+        };
+      },
+    );
+
+    type WrittenFile =
+      | { kind: "raster"; filePath: string; width: number; height: number; byteLength: number }
+      | { kind: "svg"; filePath: string; byteLength: number };
+
+    const written: WrittenFile[] = [];
     for (let index = 0; index < prepared.length; index += 1) {
       const item = prepared[index];
       const stem =
@@ -303,25 +439,44 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
         stem,
         options.request.op,
         item.bytes,
-        outputExtension(item.image.mime),
+        item.kind === "svg" ? "svg" : outputExtension(item.image.mime),
       );
-      written.push({
-        filePath,
-        width: item.width,
-        height: item.height,
-        byteLength: item.bytes.length,
-      });
+      written.push(
+        item.kind === "svg"
+          ? { kind: "svg", filePath, byteLength: item.bytes.length }
+          : {
+              kind: "raster",
+              filePath,
+              width: item.width,
+              height: item.height,
+              byteLength: item.bytes.length,
+            },
+      );
     }
 
     const lines = [`Wrote ${written.length} file(s):`];
     for (const file of written) {
       const kb = (file.byteLength / 1024).toFixed(1);
-      lines.push(`${file.filePath} (${file.width}x${file.height}, ${kb} KB)`);
+      lines.push(
+        file.kind === "svg"
+          ? `${file.filePath} (${kb} KB)`
+          : `${file.filePath} (${file.width}x${file.height}, ${kb} KB)`,
+      );
+    }
+
+    if (
+      options.request.op === "svg" &&
+      prepared.length > 0 &&
+      !prepared.some((item) => item.kind === "svg")
+    ) {
+      lines.push(
+        "Warning: no SVG file was returned, only a raster preview.",
+      );
     }
 
     if (options.editNote !== undefined) {
       const first = prepared[0];
-      if (first !== undefined) {
+      if (first !== undefined && first.kind === "raster") {
         lines.push(`Returned size: ${first.width}x${first.height}.`);
       }
       if (options.editNote.stretch > 0.02) {
@@ -376,12 +531,11 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           outputDir: args.outputDir,
           stems: [stemOf(args.path)],
           expectedCount: args.parts,
-          cost: {
-            op: "layers",
+          cost: costForTool({
+            tool: "pentimento_split",
             size: args.size,
-            inputImages: 1,
-            outputImages: args.parts,
-          },
+            parts: args.parts,
+          }),
         });
       },
     }),
@@ -415,12 +569,10 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           extra,
           outputDir: args.outputDir,
           stems: ["image"],
-          cost: {
-            op: "transparent",
+          cost: costForTool({
+            tool: "pentimento_transparent",
             size: args.size,
-            inputImages: 0,
-            outputImages: 1,
-          },
+          }),
         });
       },
     }),
@@ -462,12 +614,11 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           outputDir: args.outputDir,
           stems: [stemOf(args.path)],
           editNote: { ratio: ratio.ratio, stretch: ratio.stretch },
-          cost: {
-            op: "edit",
+          cost: costForTool({
+            tool: "pentimento_edit",
             size: args.size,
-            inputImages: 1 + references.length,
-            outputImages: 1,
-          },
+            references: references.length,
+          }),
         });
       },
     }),
@@ -506,12 +657,10 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           extra,
           outputDir: args.outputDir,
           stems: [stemOf(args.path)],
-          cost: {
-            op: "mask",
+          cost: costForTool({
+            tool: "pentimento_mask_edit",
             size: args.size,
-            inputImages: 2,
-            outputImages: 1,
-          },
+          }),
         });
       },
     }),
@@ -547,12 +696,11 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           outputDir: args.outputDir,
           stems: [stemOf(args.path)],
           expectedCount: args.objects.length,
-          cost: {
-            op: "cutout",
+          cost: costForTool({
+            tool: "pentimento_cutout",
             size: args.size,
-            inputImages: 1,
-            outputImages: args.objects.length,
-          },
+            objects: args.objects.length,
+          }),
         });
       },
     }),
@@ -587,12 +735,11 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           extra,
           outputDir: args.outputDir,
           stems: [stemOf(args.path)],
-          cost: {
-            op: args.kind,
+          cost: costForTool({
+            tool: "pentimento_map",
             size: args.size,
-            inputImages: 1,
-            outputImages: 1,
-          },
+            kind: args.kind,
+          }),
         });
       },
     }),
@@ -629,13 +776,130 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
           outputDir: args.outputDir,
           stems,
           expectedCount: args.paths.length,
-          cost: {
-            op: "upscale",
+          cost: costForTool({
+            tool: "pentimento_upscale",
             size: args.size,
-            inputImages: args.paths.length,
-            outputImages: args.paths.length,
-          },
+            images: args.paths.length,
+          }),
         });
+      },
+    }),
+
+    defineTool({
+      name: "pentimento_svg",
+      title: "Create SVG",
+      description:
+        "Create an SVG from a text prompt with Nano Banana 3 (Google only; experimental: this op has never been run live). " +
+        "Writes the SVG to the output folder and, when returned, a raster preview; optional aspectRatio must be one of the supported ratios. " +
+        "An SVG that is not valid or contains active content (script, event handler, javascript: link) is refused. " +
+        PROVIDER_COST_NOTE,
+      inputSchema: z.object({
+        prompt: z.string().min(1),
+        size: sizeSchema,
+        aspectRatio: aspectRatioSchema.optional(),
+        outputDir: z.string().optional(),
+      }),
+      handler: async (args, extra) => {
+        const body: Nb3Request = {
+          op: "svg",
+          prompt: args.prompt.trim(),
+          imageSize: args.size,
+          thinking: "medium",
+          ...(args.aspectRatio === undefined
+            ? {}
+            : { aspectRatio: args.aspectRatio }),
+        };
+        const request = parseNb3Request(body);
+        return execute({
+          request,
+          extra,
+          outputDir: args.outputDir,
+          stems: ["image"],
+          cost: costForTool({
+            tool: "pentimento_svg",
+            size: args.size,
+          }),
+        });
+      },
+    }),
+
+    defineTool({
+      name: "pentimento_estimate",
+      title: "Estimate a call's cost",
+      description:
+        "Estimate what a call to one of the Pentimento tools would cost, without reading or writing files, " +
+        "calling the image provider, or changing the session spend. " +
+        "The estimate is a rough upper bound, not a price list.",
+      inputSchema: estimateInputSchema,
+      annotations: ESTIMATE_ANNOTATIONS,
+      handler: async (args) => {
+        let cost: CostSpec;
+        switch (args.tool) {
+          case "pentimento_split":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+              parts: args.parts,
+            });
+            break;
+          case "pentimento_transparent":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+            });
+            break;
+          case "pentimento_edit":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+              references: args.references,
+            });
+            break;
+          case "pentimento_mask_edit":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+            });
+            break;
+          case "pentimento_cutout":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+              objects: args.objects,
+            });
+            break;
+          case "pentimento_map":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+              kind: args.kind,
+            });
+            break;
+          case "pentimento_upscale":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+              images: args.images,
+            });
+            break;
+          case "pentimento_svg":
+            cost = costForTool({
+              tool: args.tool,
+              size: args.size,
+            });
+            break;
+        }
+        const estimate = estimateOpCostUsd(cost);
+        const spent = deps.budget.spent();
+        const cap = deps.budget.cap();
+        const remaining = deps.budget.remaining();
+        return textResult(
+          [
+            `Estimated cost ≈ ${formatUsd(estimate)} for ${args.tool} at ${args.size}.`,
+            `Session ≈ $${spent.toFixed(2)} of $${cap.toFixed(2)}; $${remaining.toFixed(2)} left.`,
+            "Rough upper bound, not a price list.",
+          ].join("\n"),
+        );
       },
     }),
   ];
