@@ -3,9 +3,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 import { nearestAspectRatio } from "../dist/lib/aspect.js";
 import { estimateCostUsd, formatUsd } from "../dist/lib/cost.js";
-import { createBudget, estimateOpCostUsd } from "../dist/mcp/src/budget.js";
+import { createBudget, estimateOpCostUsd, formatBudget } from "../dist/mcp/src/budget.js";
 import { createPathGuard } from "../dist/mcp/src/paths.js";
 import { createTools, costForTool } from "../dist/mcp/src/tools.js";
 
@@ -94,6 +95,39 @@ try {
     await fs.writeFile(filePath, png(10, 10));
     fifteenPaths.push(filePath);
   }
+
+  // Real images for resizeToInput: the fixtures above are header-only fakes
+  // that sharp cannot decode. Build them before any tool call loads image-ops.
+  const realSquarePng = await sharp({
+    create: {
+      width: 1024,
+      height: 1024,
+      channels: 3,
+      background: { r: 120, g: 160, b: 200 },
+    },
+  })
+    .png()
+    .toBuffer();
+  const realCloseRatioPng = await sharp({
+    create: {
+      width: 1000,
+      height: 745,
+      channels: 3,
+      background: { r: 200, g: 120, b: 60 },
+    },
+  })
+    .png()
+    .toBuffer();
+  const realJpeg = await sharp({
+    create: {
+      width: 800,
+      height: 600,
+      channels: 3,
+      background: { r: 60, g: 180, b: 120 },
+    },
+  })
+    .jpeg()
+    .toBuffer();
 
   // --- harness --------------------------------------------------------------
 
@@ -553,6 +587,187 @@ try {
     );
     assert.deepEqual(await fs.readdir(dir), ["image-svg-1.png"]);
     assert.match(textOf(result), /4x3/);
+  }
+
+  // --- pentimento_edit resizeToInput ---------------------------------------
+
+  {
+    // Input 1000x750, returned 1024x1024: stretched by 33.3%.
+    const resultFor = {
+      images: [{ mime: "image/png", data: realSquarePng.toString("base64") }],
+      usage: null,
+    };
+    const onDir = uniqueOut("edit-resize-on");
+    const on = makeHarness({ result: resultFor });
+    const result = await call(on, "pentimento_edit", {
+      path: inputPath,
+      prompt: "resize it",
+      resizeToInput: true,
+      outputDir: onDir,
+    });
+    assert.equal(result.isError, undefined, textOf(result));
+    const text = textOf(result);
+    assert.match(text, /Resized to 1000x750 \(stretched by 33\.3%\)\./);
+    assert.ok(!text.includes("not resized"), text);
+    assert.match(text, /Returned size: 1024x1024\./);
+    const files = await fs.readdir(onDir);
+    assert.deepEqual(files, ["photo-edit-1.png"]);
+    const written = await fs.readFile(path.join(onDir, files[0]));
+    const meta = await sharp(written).metadata();
+    assert.equal(meta.format, "png");
+    assert.equal(meta.width, 1000);
+    assert.equal(meta.height, 750);
+
+    const off = makeHarness({ result: resultFor });
+    const offResult = await call(off, "pentimento_edit", {
+      path: inputPath,
+      prompt: "resize it",
+      size: "2K",
+      outputDir: uniqueOut("edit-resize-off-budget"),
+    });
+    assert.equal(offResult.isError, undefined, textOf(offResult));
+    assert.equal(
+      on.budget.spent(),
+      off.budget.spent(),
+      "resizeToInput is local and free; the cost must not change",
+    );
+  }
+
+  {
+    // Returned ratio within 2% of the input: no stretch parenthetical.
+    const harness = makeHarness({
+      result: {
+        images: [
+          { mime: "image/png", data: realCloseRatioPng.toString("base64") },
+        ],
+        usage: null,
+      },
+    });
+    const dir = uniqueOut("edit-resize-close");
+    const result = await call(harness, "pentimento_edit", {
+      path: inputPath,
+      prompt: "x",
+      resizeToInput: true,
+      outputDir: dir,
+    });
+    assert.equal(result.isError, undefined, textOf(result));
+    const text = textOf(result);
+    assert.match(text, /^Resized to 1000x750\.$/m);
+    assert.ok(!text.includes("stretched by"), text);
+    assert.ok(!text.includes("not resized"), text);
+  }
+
+  {
+    // Default (option omitted): returned bytes written unchanged, reply as before.
+    const harness = makeHarness();
+    const dir = uniqueOut("edit-resize-default");
+    const result = await call(harness, "pentimento_edit", {
+      path: inputPath,
+      prompt: "x",
+      outputDir: dir,
+    });
+    assert.equal(result.isError, undefined, textOf(result));
+    const files = await fs.readdir(dir);
+    assert.deepEqual(files, ["photo-edit-1.png"]);
+    const filePath = await fs.realpath(path.join(dir, files[0]));
+    const written = await fs.readFile(filePath);
+    const returned = png(4, 3);
+    assert.ok(
+      written.equals(returned),
+      "the default must write the returned bytes byte-identically",
+    );
+    const expectedCost = estimateOpCostUsd(
+      costForTool({ tool: "pentimento_edit", size: "2K", references: 0 }),
+    );
+    const kb = (returned.length / 1024).toFixed(1);
+    assert.deepEqual(textOf(result).split("\n"), [
+      "Wrote 1 file(s):",
+      `${filePath} (4x3, ${kb} KB)`,
+      "Returned size: 4x3.",
+      `cost ≈ ${formatUsd(expectedCost)} (${formatBudget(harness.budget)})`,
+    ]);
+  }
+
+  {
+    // Undecodable returned bytes: keep the result, add notes, keep the cost.
+    const harness = makeHarness();
+    const dir = uniqueOut("edit-resize-undecodable");
+    const result = await call(harness, "pentimento_edit", {
+      path: inputPath,
+      prompt: "x",
+      resizeToInput: true,
+      outputDir: dir,
+    });
+    assert.equal(result.isError, undefined, textOf(result));
+    const text = textOf(result);
+    assert.match(text, /could not be resized/);
+    assert.match(text, /the result is not resized/);
+    const files = await fs.readdir(dir);
+    assert.deepEqual(files, ["photo-edit-1.png"]);
+    const written = await fs.readFile(path.join(dir, files[0]));
+    assert.ok(
+      written.equals(png(4, 3)),
+      "the original returned bytes must still be written",
+    );
+    const expectedCost = estimateOpCostUsd(
+      costForTool({ tool: "pentimento_edit", size: "2K", references: 0 }),
+    );
+    assert.ok(
+      Math.abs(harness.budget.spent() - expectedCost) < 1e-12,
+      "the cost must be recorded as normal",
+    );
+  }
+
+  {
+    // A returned JPEG is written as a PNG file when resized.
+    const harness = makeHarness({
+      result: {
+        images: [{ mime: "image/jpeg", data: realJpeg.toString("base64") }],
+        usage: null,
+      },
+    });
+    const dir = uniqueOut("edit-resize-jpeg");
+    const result = await call(harness, "pentimento_edit", {
+      path: inputPath,
+      prompt: "x",
+      resizeToInput: true,
+      outputDir: dir,
+    });
+    assert.equal(result.isError, undefined, textOf(result));
+    assert.match(textOf(result), /Resized to 1000x750\./);
+    const files = await fs.readdir(dir);
+    assert.deepEqual(files, ["photo-edit-1.png"]);
+    const written = await fs.readFile(path.join(dir, files[0]));
+    assert.equal(
+      written.subarray(0, 8).toString("hex"),
+      "89504e470d0a1a0a",
+    );
+    const meta = await sharp(written).metadata();
+    assert.equal(meta.format, "png");
+    assert.equal(meta.width, 1000);
+    assert.equal(meta.height, 750);
+  }
+
+  {
+    // The tool schema exposes resizeToInput with default false.
+    const harness = makeHarness();
+    const editTool = tool(harness, "pentimento_edit");
+    const parsed = editTool.inputSchema.parse({ path: inputPath, prompt: "x" });
+    assert.equal(parsed.resizeToInput, false);
+    const parsedTrue = editTool.inputSchema.parse({
+      path: inputPath,
+      prompt: "x",
+      resizeToInput: true,
+    });
+    assert.equal(parsedTrue.resizeToInput, true);
+    assert.equal(
+      editTool.inputSchema.safeParse({
+        path: inputPath,
+        prompt: "x",
+        resizeToInput: "yes",
+      }).success,
+      false,
+    );
   }
 
   // --- invalid input per tool ----------------------------------------------
