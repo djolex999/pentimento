@@ -10,7 +10,7 @@ import { imageSize as readImageSize } from "../../lib/image-size";
 import type { Nb3Image, Nb3Request, Nb3Result } from "../../lib/nb3";
 import { parseNb3Request } from "../../lib/nb3-validate";
 import { estimateOpCostUsd, formatBudget, type Budget } from "./budget";
-import { resizeImage } from "./image-ops";
+import { IMAGE_LIMITS, resizeImage } from "./image-ops";
 import type { PathGuard } from "./paths";
 
 export type Runner = (req: Nb3Request) => Promise<Nb3Result>;
@@ -667,6 +667,16 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
       }),
       handler: async (args, extra) => {
         const input = await loadImage(deps.guard, args.path);
+        if (
+          args.resizeToInput &&
+          (input.width > IMAGE_LIMITS.maxSide ||
+            input.height > IMAGE_LIMITS.maxSide ||
+            input.width * input.height > IMAGE_LIMITS.maxPixels)
+        ) {
+          throw new Error(
+            `resizeToInput needs an input up to ${IMAGE_LIMITS.maxSide} px per side and ${IMAGE_LIMITS.maxPixels / 1_000_000} MP; this one is ${input.width}x${input.height}. Turn resizeToInput off or shrink the input first.`,
+          );
+        }
         const references: Nb3Image[] = [];
         for (const referencePath of args.references ?? []) {
           references.push((await loadImage(deps.guard, referencePath)).image);

@@ -6,6 +6,11 @@ import sharp from "sharp";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createBudget } from "../dist/mcp/src/budget.js";
+import {
+  assertTotalInputBytes,
+  createLocalTools,
+  MAX_TOTAL_INPUT_BYTES,
+} from "../dist/mcp/src/local-tools.js";
 import { createPathGuard } from "../dist/mcp/src/paths.js";
 import { createPentimentoServer } from "../dist/mcp/src/server.js";
 
@@ -47,6 +52,40 @@ const outside = path.join(tmp, "outside");
 try {
   await fs.mkdir(root);
   await fs.mkdir(outside);
+
+  // Combined input-byte budget helper (120 MB across a multi-input call).
+  assert.equal(MAX_TOTAL_INPUT_BYTES, 120 * 1024 * 1024);
+  const oneMb = 1024 * 1024;
+  assert.equal(assertTotalInputBytes(0, oneMb), oneMb);
+  assert.equal(
+    assertTotalInputBytes(MAX_TOTAL_INPUT_BYTES - 1, 1),
+    MAX_TOTAL_INPUT_BYTES,
+  );
+  assert.equal(
+    assertTotalInputBytes(MAX_TOTAL_INPUT_BYTES, 0),
+    MAX_TOTAL_INPUT_BYTES,
+  );
+  let runningBytes = 0;
+  for (let index = 0; index < 6; index += 1) {
+    runningBytes = assertTotalInputBytes(runningBytes, 19 * oneMb);
+  }
+  assert.equal(runningBytes, 114 * oneMb);
+  assert.throws(
+    () => assertTotalInputBytes(runningBytes, 7 * oneMb),
+    (error) =>
+      error instanceof Error &&
+      /^Inputs are too large together \(121\.0 MB, maximum 120 MB\)$/.test(
+        error.message,
+      ),
+  );
+  assert.throws(
+    () => assertTotalInputBytes(MAX_TOTAL_INPUT_BYTES, 1),
+    (error) =>
+      error instanceof Error &&
+      /^Inputs are too large together \(.+ MB, maximum 120 MB\)$/.test(
+        error.message,
+      ),
+  );
 
   const opaquePath = path.join(root, "opaque.png");
   await fs.writeFile(
@@ -150,11 +189,13 @@ try {
   };
   const budget = createBudget(1);
   const guard = createPathGuard({ allowedDirs: [root] });
+  const defaultOutDir = path.join(root, "default-out");
+  const localTools = createLocalTools({ guard, defaultOutDir });
   const server = createPentimentoServer({
     runner,
     budget,
     guard,
-    defaultOutDir: path.join(root, "default-out"),
+    defaultOutDir,
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -457,6 +498,84 @@ try {
       });
       assert.equal(svg.isError, true);
       assert.match(textOf(svg), /Unknown image format: expected PNG or JPEG/);
+    }
+
+    // Refusals: hidden output folder below the allowed root is not created.
+    {
+      const hiddenOut = path.join(root, ".git", "out");
+      const result = await call("pentimento_resize", {
+        path: opaquePath,
+        width: 20,
+        outputDir: hiddenOut,
+      });
+      assert.equal(result.isError, true);
+      assert.equal(
+        textOf(result),
+        `Output folder may not be inside a hidden folder: ${hiddenOut}`,
+      );
+      await assert.rejects(fs.stat(path.join(root, ".git")), /ENOENT/);
+    }
+
+    // Schema limits: crop and composite dimensions are capped at 12000.
+    {
+      const crop = localTools.find((candidate) => candidate.name === "pentimento_crop");
+      assert.ok(crop, "missing pentimento_crop");
+      assert.equal(
+        crop.inputSchema.safeParse({
+          path: opaquePath,
+          left: 0,
+          top: 0,
+          width: 12000,
+          height: 12000,
+        }).success,
+        true,
+      );
+      assert.equal(
+        crop.inputSchema.safeParse({
+          path: opaquePath,
+          left: 0,
+          top: 0,
+          width: 12001,
+          height: 10,
+        }).success,
+        false,
+      );
+      assert.equal(
+        crop.inputSchema.safeParse({
+          path: opaquePath,
+          left: 0,
+          top: 0,
+          width: 10,
+          height: 12001,
+        }).success,
+        false,
+      );
+      const composite = localTools.find(
+        (candidate) => candidate.name === "pentimento_composite",
+      );
+      assert.ok(composite, "missing pentimento_composite");
+      assert.equal(
+        composite.inputSchema.safeParse({
+          layers: [{ path: opaquePath }],
+          width: 12000,
+          height: 12000,
+        }).success,
+        true,
+      );
+      assert.equal(
+        composite.inputSchema.safeParse({
+          layers: [{ path: opaquePath }],
+          width: 12001,
+        }).success,
+        false,
+      );
+      assert.equal(
+        composite.inputSchema.safeParse({
+          layers: [{ path: opaquePath }],
+          height: 12001,
+        }).success,
+        false,
+      );
     }
 
     // No local call spent budget or reached the stub runner.

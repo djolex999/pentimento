@@ -38,6 +38,18 @@ const LOCAL_FREE_NOTE =
   "Free and local (no model call, deterministic). PNG or JPEG inputs only, up to 40 MP.";
 const LOCAL_COST_LINE = "cost $0 (local, no model call)";
 
+export const MAX_TOTAL_INPUT_BYTES = 120 * 1024 * 1024;
+
+export function assertTotalInputBytes(running: number, add: number): number {
+  const total = running + add;
+  if (total > MAX_TOTAL_INPUT_BYTES) {
+    throw new Error(
+      `Inputs are too large together (${formatMb(total)} MB, maximum ${MAX_TOTAL_INPUT_BYTES / (1024 * 1024)} MB)`,
+    );
+  }
+  return total;
+}
+
 const hexColorSchema = z
   .string()
   .regex(/^#[0-9a-fA-F]{6}$/, "background must be #RRGGBB");
@@ -55,6 +67,21 @@ async function loadInput(guard: PathGuard, filePath: string): Promise<LoadedInpu
   // before handing the buffer to sharp.
   const size = imageSize(bytes);
   return { bytes, size };
+}
+
+async function loadInputs(
+  guard: PathGuard,
+  filePaths: string[],
+): Promise<LoadedInput[]> {
+  let totalBytes = 0;
+  const files: Buffer[] = [];
+  for (const filePath of filePaths) {
+    const { bytes } = await guard.assertInputFile(filePath);
+    totalBytes = assertTotalInputBytes(totalBytes, bytes.length);
+    files.push(bytes);
+  }
+  // Decode/validate headers only after every file passed the byte budget.
+  return files.map((bytes) => ({ bytes, size: imageSize(bytes) }));
 }
 
 function formatKb(byteLength: number): string {
@@ -105,8 +132,10 @@ export function createLocalTools(deps: LocalToolDeps): ToolDefinition[] {
       annotations: LOCAL_READ_ANNOTATIONS,
       handler: async (args) => {
         const lines: string[] = [];
-        for (const filePath of args.paths) {
-          const { bytes, size } = await loadInput(deps.guard, filePath);
+        const inputs = await loadInputs(deps.guard, args.paths);
+        for (let index = 0; index < args.paths.length; index += 1) {
+          const filePath = args.paths[index];
+          const { bytes, size } = inputs[index];
           const info = await inspectImage(bytes);
           lines.push(
             `${filePath}: ${size.type} ${info.width}x${info.height}, alpha ${info.hasAlpha ? "yes" : "no"}, ${formatMb(bytes.length)} MB`,
@@ -179,8 +208,8 @@ export function createLocalTools(deps: LocalToolDeps): ToolDefinition[] {
         path: pathSchema,
         left: z.number().int().min(0),
         top: z.number().int().min(0),
-        width: z.number().int().min(1),
-        height: z.number().int().min(1),
+        width: z.number().int().min(1).max(12000),
+        height: z.number().int().min(1).max(12000),
         outputDir: outputDirSchema,
       }),
       annotations: LOCAL_WRITE_ANNOTATIONS,
@@ -267,18 +296,18 @@ export function createLocalTools(deps: LocalToolDeps): ToolDefinition[] {
           )
           .min(1)
           .max(16),
-        width: z.number().int().min(1).optional(),
-        height: z.number().int().min(1).optional(),
+        width: z.number().int().min(1).max(12000).optional(),
+        height: z.number().int().min(1).max(12000).optional(),
         fit: z.enum(["stretch", "none"]).default("stretch"),
         outputDir: outputDirSchema,
       }),
       annotations: LOCAL_WRITE_ANNOTATIONS,
       handler: async (args) => {
         const outDir = await resolveOutDir(args.outputDir);
-        const loaded: LoadedInput[] = [];
-        for (const layer of args.layers) {
-          loaded.push(await loadInput(deps.guard, layer.path));
-        }
+        const loaded = await loadInputs(
+          deps.guard,
+          args.layers.map((layer) => layer.path),
+        );
         const layers: CompositeLayer[] = args.layers.map((layer, index) => ({
           bytes: loaded[index].bytes,
           left: layer.left,
@@ -343,10 +372,9 @@ export function createLocalTools(deps: LocalToolDeps): ToolDefinition[] {
       annotations: LOCAL_WRITE_ANNOTATIONS,
       handler: async (args) => {
         const outDir = await resolveOutDir(args.outputDir);
-        const images: Buffer[] = [];
-        for (const filePath of args.paths) {
-          images.push((await loadInput(deps.guard, filePath)).bytes);
-        }
+        const images = (await loadInputs(deps.guard, args.paths)).map(
+          (input) => input.bytes,
+        );
         const result = await contactSheet(images, {
           columns: args.columns,
           cell: args.cell,
@@ -386,11 +414,12 @@ export function createLocalTools(deps: LocalToolDeps): ToolDefinition[] {
       }),
       annotations: LOCAL_READ_ANNOTATIONS,
       handler: async (args) => {
-        const source = await loadInput(deps.guard, args.sourcePath);
-        const layers: Buffer[] = [];
-        for (const layerPath of args.layerPaths) {
-          layers.push((await loadInput(deps.guard, layerPath)).bytes);
-        }
+        const loaded = await loadInputs(deps.guard, [
+          args.sourcePath,
+          ...args.layerPaths,
+        ]);
+        const source = loaded[0];
+        const layers = loaded.slice(1).map((input) => input.bytes);
         const result = await splitCheckPixels(source.bytes, layers);
         const lines = [
           `Split check: ${result.level} (mean difference ${result.overall.toFixed(1)} of 255).`,

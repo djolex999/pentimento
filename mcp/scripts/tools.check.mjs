@@ -749,6 +749,55 @@ try {
   }
 
   {
+    // An oversized input header is refused before any paid call or reservation.
+    const oversizedSidePath = path.join(root, "oversized-side.png");
+    await fs.writeFile(oversizedSidePath, png(12001, 10));
+    const oversizedPixelsPath = path.join(root, "oversized-pixels.png");
+    await fs.writeFile(oversizedPixelsPath, png(7000, 7000));
+
+    const sideHarness = makeHarness();
+    const sideResult = await call(sideHarness, "pentimento_edit", {
+      path: oversizedSidePath,
+      prompt: "x",
+      resizeToInput: true,
+      outputDir: uniqueOut("edit-resize-too-big-side"),
+    });
+    assert.equal(sideResult.isError, true);
+    assert.equal(
+      textOf(sideResult),
+      "resizeToInput needs an input up to 12000 px per side and 40 MP; this one is 12001x10. Turn resizeToInput off or shrink the input first.",
+    );
+    assert.equal(sideHarness.calls.length, 0, "an oversized input must not reach the runner");
+    assert.equal(sideHarness.budget.spent(), 0);
+    await assert.rejects(fs.stat(uniqueOut("edit-resize-too-big-side")));
+
+    const pixelsHarness = makeHarness();
+    const pixelsResult = await call(pixelsHarness, "pentimento_edit", {
+      path: oversizedPixelsPath,
+      prompt: "x",
+      resizeToInput: true,
+      outputDir: uniqueOut("edit-resize-too-many-pixels"),
+    });
+    assert.equal(pixelsResult.isError, true);
+    assert.equal(
+      textOf(pixelsResult),
+      "resizeToInput needs an input up to 12000 px per side and 40 MP; this one is 7000x7000. Turn resizeToInput off or shrink the input first.",
+    );
+    assert.equal(pixelsHarness.calls.length, 0);
+    assert.equal(pixelsHarness.budget.spent(), 0);
+
+    // With resizeToInput off the same oversized input still works.
+    const offHarness = makeHarness();
+    const offResult = await call(offHarness, "pentimento_edit", {
+      path: oversizedSidePath,
+      prompt: "x",
+      outputDir: uniqueOut("edit-resize-off-oversized"),
+    });
+    assert.equal(offResult.isError, undefined, textOf(offResult));
+    assert.equal(offHarness.calls.length, 1);
+  }
+
+  {
     // The tool schema exposes resizeToInput with default false.
     const harness = makeHarness();
     const editTool = tool(harness, "pentimento_edit");
