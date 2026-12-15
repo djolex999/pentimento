@@ -755,7 +755,7 @@ function pngClaimingSize(width, height) {
         ],
         { fit: "stretch" },
       ),
-      /Total decoded pixels 32 exceeds the maximum of 20 pixels/,
+      /Total decoded pixels 64 exceeds the maximum of 20 pixels/,
     );
     await assert.rejects(
       contactSheet([red, red], {
@@ -767,6 +767,8 @@ function pngClaimingSize(width, height) {
       /Total decoded pixels 32 exceeds the maximum of 20 pixels/,
     );
     // Hidden layers do not count towards the total.
+    // One visible 4x4 layer stretched to 4x4 counts 16 + 16 = 32; a hidden one would add 32 more.
+    IMAGE_LIMITS.maxTotalPixels = 32;
     const hiddenAllowed = await compositeLayers(
       [
         { bytes: red, left: 0, top: 0, opacity: 1, visible: false },
@@ -957,6 +959,25 @@ function pngClaimingSize(width, height) {
     resizeImage(svg, { width: 2, fit: "inside" }),
     /unsupported image format/i,
   );
+}
+
+// Stretch mode counts each layer's full-canvas overlay against the total-pixel cap.
+{
+  const saved = IMAGE_LIMITS.maxTotalPixels;
+  try {
+    IMAGE_LIMITS.maxTotalPixels = 1_000_000;
+    const tiny = await createPng(10, 10, 4, { r: 1, g: 2, b: 3, alpha: 1 });
+    const four = Array.from({ length: 4 }, () => ({ bytes: tiny, left: 0, top: 0, opacity: 1, visible: true }));
+    await assert.rejects(
+      compositeLayers(four, { fit: "stretch", width: 1000, height: 1000 }),
+      /Total decoded pixels/,
+    );
+    // The same four layers fit when the canvas is small enough.
+    const ok = await compositeLayers(four, { fit: "stretch", width: 400, height: 400 });
+    assert.equal(ok.composited, 4);
+  } finally {
+    IMAGE_LIMITS.maxTotalPixels = saved;
+  }
 }
 
 console.log("image-ops checks passed");

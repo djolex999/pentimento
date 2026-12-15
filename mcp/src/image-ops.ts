@@ -638,6 +638,9 @@ export async function compositeLayers(
     const info = await infoFor(index);
     visibleInfo.set(index, info);
     totalPixels += info.width * info.height;
+    // Stretch mode expands every visible layer to a full-canvas raw buffer and
+    // holds them all at once, so each one also counts at canvas size.
+    if (options.fit === "stretch") totalPixels += canvasWidth * canvasHeight;
   }
   validateTotalPixels(totalPixels);
 
