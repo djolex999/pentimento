@@ -58,9 +58,54 @@ export type TrimResult = {
   originalHeight: number;
 };
 
+export type CompositeLayer = {
+  bytes: Buffer;
+  left: number;
+  top: number;
+  opacity: number;
+  visible: boolean;
+};
+
+export type CompositeFit = "stretch" | "none";
+
+export type CompositeOptions = {
+  width?: number;
+  height?: number;
+  fit: CompositeFit;
+};
+
+export type CompositeResult = {
+  bytes: Buffer;
+  width: number;
+  height: number;
+  ext: "png";
+  composited: number;
+  hidden: number;
+  outside: number;
+};
+
+export type ContactSheetBackground = "white" | "black" | "transparent";
+
+export type ContactSheetOptions = {
+  columns?: number;
+  cell: number;
+  gap: number;
+  background: ContactSheetBackground;
+};
+
+export type ContactSheetResult = {
+  bytes: Buffer;
+  width: number;
+  height: number;
+  ext: "png";
+  columns: number;
+  rows: number;
+};
+
 export const IMAGE_LIMITS = {
   maxPixels: 40_000_000,
   maxSide: 12_000,
+  maxTotalPixels: 64_000_000,
 };
 
 type SharpImport = typeof import("sharp");
@@ -429,5 +474,373 @@ export async function trimAlpha(
     top,
     originalWidth: info.width,
     originalHeight: info.height,
+  };
+}
+
+type SharpOverlay = Parameters<
+  ReturnType<SharpFactory>["composite"]
+>[0][number];
+
+function validateCanvasLimits(
+  label: string,
+  width: number,
+  height: number,
+): void {
+  const { maxSide, maxPixels } = IMAGE_LIMITS;
+  if (width > maxSide || height > maxSide) {
+    throw new Error(
+      `${label} canvas ${width}x${height} exceeds the maximum side of ${maxSide} px`,
+    );
+  }
+  if (width * height > maxPixels) {
+    throw new Error(
+      `${label} canvas ${width}x${height} exceeds the maximum of ${maxPixels} pixels`,
+    );
+  }
+}
+
+function validateTotalPixels(total: number): void {
+  const { maxTotalPixels } = IMAGE_LIMITS;
+  if (total > maxTotalPixels) {
+    throw new Error(
+      `Total decoded pixels ${total} exceeds the maximum of ${maxTotalPixels} pixels`,
+    );
+  }
+}
+
+function validateCompositeLayer(layer: CompositeLayer, index: number): void {
+  const n = index + 1;
+  if (typeof layer !== "object" || layer === null) {
+    throw new Error(`Layer ${n} must be an object`);
+  }
+  if (!Buffer.isBuffer(layer.bytes)) {
+    throw new Error(`Layer ${n} bytes must be a Buffer`);
+  }
+  if (!Number.isInteger(layer.left)) {
+    throw new Error(`Layer ${n} left must be an integer`);
+  }
+  if (!Number.isInteger(layer.top)) {
+    throw new Error(`Layer ${n} top must be an integer`);
+  }
+  if (
+    typeof layer.opacity !== "number" ||
+    !Number.isFinite(layer.opacity) ||
+    layer.opacity < 0 ||
+    layer.opacity > 1
+  ) {
+    throw new Error(`Layer ${n} opacity must be between 0 and 1`);
+  }
+  if (typeof layer.visible !== "boolean") {
+    throw new Error(`Layer ${n} visible must be a boolean`);
+  }
+}
+
+function multiplyAlpha(data: Buffer, opacity: number): void {
+  if (opacity >= 1) return;
+  for (let offset = 3; offset < data.length; offset += 4) {
+    data[offset] = Math.round(data[offset] * opacity);
+  }
+}
+
+async function rawOverlay(
+  pipeline: ReturnType<SharpFactory>,
+  expectedWidth: number,
+  expectedHeight: number,
+  left: number,
+  top: number,
+  opacity: number,
+): Promise<SharpOverlay> {
+  const { data, info } = await pipeline.raw().toBuffer({
+    resolveWithObject: true,
+  });
+  if (info.width !== expectedWidth || info.height !== expectedHeight) {
+    throw new Error(
+      `Layer pipeline produced ${info.width}x${info.height}, expected ${expectedWidth}x${expectedHeight}`,
+    );
+  }
+  if (info.channels !== 4) {
+    throw new Error(
+      `Layer pipeline produced ${info.channels} channels, expected 4`,
+    );
+  }
+  multiplyAlpha(data, opacity);
+  return {
+    input: data,
+    raw: { width: info.width, height: info.height, channels: 4 },
+    left,
+    top,
+  };
+}
+
+export async function compositeLayers(
+  layers: CompositeLayer[],
+  options: CompositeOptions,
+): Promise<CompositeResult> {
+  if (!Array.isArray(layers)) {
+    throw new Error("Composite layers must be an array");
+  }
+  if (layers.length < 1 || layers.length > 16) {
+    throw new Error("Composite requires between 1 and 16 layers");
+  }
+  if (options.fit !== "stretch" && options.fit !== "none") {
+    throw new Error(`Unsupported composite fit: ${String(options.fit)}`);
+  }
+  validateDimension(options.width, "Composite width");
+  validateDimension(options.height, "Composite height");
+
+  let hidden = 0;
+  const visibleIndices: number[] = [];
+  for (let index = 0; index < layers.length; index += 1) {
+    const layer = layers[index];
+    validateCompositeLayer(layer, index);
+    if (layer.visible) {
+      visibleIndices.push(index);
+    } else {
+      hidden += 1;
+    }
+  }
+  if (visibleIndices.length === 0) {
+    throw new Error("No visible layers to composite");
+  }
+  if (options.fit === "stretch") {
+    for (const index of visibleIndices) {
+      const layer = layers[index];
+      if (layer.left !== 0 || layer.top !== 0) {
+        throw new Error(
+          `Layer ${index + 1} has an offset; offsets need fit "none"`,
+        );
+      }
+    }
+  }
+
+  const sharp = await loadSharp();
+  const infoCache = new Map<number, ImageInfo>();
+  async function infoFor(index: number): Promise<ImageInfo> {
+    const cached = infoCache.get(index);
+    if (cached) return cached;
+    const info = await readInfo(sharp, layers[index].bytes);
+    infoCache.set(index, info);
+    return info;
+  }
+
+  let canvasWidth = options.width;
+  let canvasHeight = options.height;
+  if (canvasWidth === undefined || canvasHeight === undefined) {
+    const baseInfo = await infoFor(0);
+    if (canvasWidth === undefined) canvasWidth = baseInfo.width;
+    if (canvasHeight === undefined) canvasHeight = baseInfo.height;
+  }
+  validateCanvasLimits("Composite", canvasWidth, canvasHeight);
+
+  let totalPixels = 0;
+  const visibleInfo = new Map<number, ImageInfo>();
+  for (const index of visibleIndices) {
+    const info = await infoFor(index);
+    visibleInfo.set(index, info);
+    totalPixels += info.width * info.height;
+  }
+  validateTotalPixels(totalPixels);
+
+  const overlays: SharpOverlay[] = [];
+  let outside = 0;
+  for (const index of visibleIndices) {
+    const layer = layers[index];
+    const info = visibleInfo.get(index);
+    if (!info) throw new Error(`Layer ${index + 1} size is unknown`);
+
+    if (options.fit === "stretch") {
+      const pipeline = sharp(layer.bytes, decodeOptions())
+        .resize({
+          width: canvasWidth,
+          height: canvasHeight,
+          fit: "fill",
+        })
+        .toColourspace("srgb")
+        .ensureAlpha();
+      overlays.push(
+        await rawOverlay(
+          pipeline,
+          canvasWidth,
+          canvasHeight,
+          0,
+          0,
+          layer.opacity,
+        ),
+      );
+      continue;
+    }
+
+    const x0 = Math.max(0, layer.left);
+    const y0 = Math.max(0, layer.top);
+    const x1 = Math.min(canvasWidth, layer.left + info.width);
+    const y1 = Math.min(canvasHeight, layer.top + info.height);
+    if (x1 <= x0 || y1 <= y0) {
+      outside += 1;
+      continue;
+    }
+    const cropWidth = x1 - x0;
+    const cropHeight = y1 - y0;
+    const pipeline = sharp(layer.bytes, decodeOptions())
+      .extract({
+        left: x0 - layer.left,
+        top: y0 - layer.top,
+        width: cropWidth,
+        height: cropHeight,
+      })
+      .toColourspace("srgb")
+      .ensureAlpha();
+    overlays.push(
+      await rawOverlay(
+        pipeline,
+        cropWidth,
+        cropHeight,
+        x0,
+        y0,
+        layer.opacity,
+      ),
+    );
+  }
+
+  let base = sharp({
+    create: {
+      width: canvasWidth,
+      height: canvasHeight,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  });
+  if (overlays.length > 0) {
+    base = base.composite(overlays);
+  }
+  const { data } = await base.png().toBuffer({ resolveWithObject: true });
+
+  return {
+    bytes: data,
+    width: canvasWidth,
+    height: canvasHeight,
+    ext: "png",
+    composited: overlays.length,
+    hidden,
+    outside,
+  };
+}
+
+export async function contactSheet(
+  images: Buffer[],
+  options: ContactSheetOptions,
+): Promise<ContactSheetResult> {
+  if (!Array.isArray(images)) {
+    throw new Error("Contact sheet images must be an array");
+  }
+  if (images.length < 1 || images.length > 24) {
+    throw new Error("Contact sheet requires between 1 and 24 images");
+  }
+  for (let index = 0; index < images.length; index += 1) {
+    if (!Buffer.isBuffer(images[index])) {
+      throw new Error(`Image ${index + 1} must be a Buffer`);
+    }
+  }
+  const columns = options.columns ?? Math.ceil(Math.sqrt(images.length));
+  if (!Number.isInteger(columns) || columns < 1 || columns > 8) {
+    throw new Error("Contact sheet columns must be an integer between 1 and 8");
+  }
+  if (
+    !Number.isInteger(options.cell) ||
+    options.cell < 64 ||
+    options.cell > 1024
+  ) {
+    throw new Error(
+      "Contact sheet cell size must be an integer between 64 and 1024 px",
+    );
+  }
+  if (!Number.isInteger(options.gap) || options.gap < 0 || options.gap > 64) {
+    throw new Error(
+      "Contact sheet gap must be an integer between 0 and 64 px",
+    );
+  }
+  const background = options.background;
+  if (
+    background !== "white" &&
+    background !== "black" &&
+    background !== "transparent"
+  ) {
+    throw new Error(
+      `Unsupported contact sheet background: ${String(background)}`,
+    );
+  }
+
+  const rows = Math.ceil(images.length / columns);
+  const sheetWidth = columns * options.cell + (columns - 1) * options.gap;
+  const sheetHeight = rows * options.cell + (rows - 1) * options.gap;
+  validateCanvasLimits("Contact sheet", sheetWidth, sheetHeight);
+
+  const sharp = await loadSharp();
+  let totalPixels = 0;
+  for (const image of images) {
+    const info = await readInfo(sharp, image);
+    totalPixels += info.width * info.height;
+  }
+  validateTotalPixels(totalPixels);
+
+  const overlays: SharpOverlay[] = [];
+  for (let index = 0; index < images.length; index += 1) {
+    const image = images[index];
+    const { data, info } = await sharp(image, decodeOptions())
+      .resize({
+        width: options.cell,
+        height: options.cell,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .toColourspace("srgb")
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    if (info.channels !== 4) {
+      throw new Error(
+        `Contact sheet image ${index + 1} produced ${info.channels} channels, expected 4`,
+      );
+    }
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    const left =
+      column * (options.cell + options.gap) +
+      Math.floor((options.cell - info.width) / 2);
+    const top =
+      row * (options.cell + options.gap) +
+      Math.floor((options.cell - info.height) / 2);
+    overlays.push({
+      input: data,
+      raw: { width: info.width, height: info.height, channels: 4 },
+      left,
+      top,
+    });
+  }
+
+  const backgroundColor =
+    background === "white"
+      ? { r: 255, g: 255, b: 255, alpha: 1 }
+      : background === "black"
+        ? { r: 0, g: 0, b: 0, alpha: 1 }
+        : { r: 0, g: 0, b: 0, alpha: 0 };
+  const { data } = await sharp({
+    create: {
+      width: sheetWidth,
+      height: sheetHeight,
+      channels: 4,
+      background: backgroundColor,
+    },
+  })
+    .composite(overlays)
+    .png()
+    .toBuffer({ resolveWithObject: true });
+
+  return {
+    bytes: data,
+    width: sheetWidth,
+    height: sheetHeight,
+    ext: "png",
+    columns,
+    rows,
   };
 }

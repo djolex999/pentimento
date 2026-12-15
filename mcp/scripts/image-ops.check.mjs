@@ -3,6 +3,8 @@ import { deflateSync } from "node:zlib";
 import sharp from "sharp";
 import {
   IMAGE_LIMITS,
+  compositeLayers,
+  contactSheet,
   cropImage,
   inspectImage,
   resizeImage,
@@ -27,8 +29,27 @@ function pixelAt(raw, x, y) {
   return [raw.data[offset], raw.data[offset + 1], raw.data[offset + 2]];
 }
 
+function rgbaAt(raw, x, y) {
+  const offset = (y * raw.width + x) * raw.channels;
+  return [
+    raw.data[offset],
+    raw.data[offset + 1],
+    raw.data[offset + 2],
+    raw.channels >= 4 ? raw.data[offset + 3] : 255,
+  ];
+}
+
 function assertPixelNear(actual, expected, tolerance = 8) {
   for (let i = 0; i < 3; i += 1) {
+    assert.ok(
+      Math.abs(actual[i] - expected[i]) <= tolerance,
+      `pixel channel ${i}: expected ${expected[i]}, got ${actual[i]}`,
+    );
+  }
+}
+
+function assertRgbaNear(actual, expected, tolerance = 8) {
+  for (let i = 0; i < 4; i += 1) {
     assert.ok(
       Math.abs(actual[i] - expected[i]) <= tolerance,
       `pixel channel ${i}: expected ${expected[i]}, got ${actual[i]}`,
@@ -493,6 +514,448 @@ function pngClaimingSize(width, height) {
   assert.ok(
     cropped.bytes.length > jpg.length * 0.7,
     `JPEG crop lost too much quality: ${jpg.length} -> ${cropped.bytes.length} bytes`,
+  );
+}
+
+// compositeLayers: stretch resizes every visible layer to the canvas.
+{
+  const red = await createPng(4, 4, 3, { r: 255, g: 0, b: 0 });
+  const blue = await createPng(2, 1, 3, { r: 0, g: 0, b: 255 });
+  const single = await compositeLayers(
+    [{ bytes: red, left: 0, top: 0, opacity: 1, visible: true }],
+    { fit: "stretch" },
+  );
+  assert.equal(single.width, 4);
+  assert.equal(single.height, 4);
+  assert.equal(single.ext, "png");
+  assert.equal(single.composited, 1);
+  assert.equal(single.hidden, 0);
+  assert.equal(single.outside, 0);
+  assert.equal((await inspectImage(single.bytes)).type, "png");
+  const singleRaw = await rawPixels(single.bytes);
+  assert.equal(singleRaw.channels, 4);
+  assertRgbaNear(rgbaAt(singleRaw, 0, 0), [255, 0, 0, 255], 2);
+  assertRgbaNear(rgbaAt(singleRaw, 3, 3), [255, 0, 0, 255], 2);
+
+  const both = await compositeLayers(
+    [
+      { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+      { bytes: blue, left: 0, top: 0, opacity: 1, visible: true },
+    ],
+    { fit: "stretch" },
+  );
+  assert.equal(both.composited, 2);
+  const bothRaw = await rawPixels(both.bytes);
+  assertRgbaNear(rgbaAt(bothRaw, 0, 0), [0, 0, 255, 255], 2);
+  assertRgbaNear(rgbaAt(bothRaw, 3, 3), [0, 0, 255, 255], 2);
+
+  const custom = await compositeLayers(
+    [
+      { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+      { bytes: blue, left: 0, top: 0, opacity: 1, visible: true },
+    ],
+    { width: 6, height: 2, fit: "stretch" },
+  );
+  assert.equal(custom.width, 6);
+  assert.equal(custom.height, 2);
+  const customRaw = await rawPixels(custom.bytes);
+  assertRgbaNear(rgbaAt(customRaw, 5, 1), [0, 0, 255, 255], 2);
+
+  await assert.rejects(
+    compositeLayers(
+      [
+        { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+        { bytes: blue, left: 1, top: 0, opacity: 1, visible: true },
+      ],
+      { fit: "stretch" },
+    ),
+    (error) =>
+      error instanceof Error &&
+      error.message === 'Layer 2 has an offset; offsets need fit "none"',
+  );
+  await assert.rejects(
+    compositeLayers(
+      [
+        { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+        { bytes: blue, left: 0, top: -2, opacity: 1, visible: true },
+      ],
+      { fit: "stretch" },
+    ),
+    /Layer 2 has an offset/,
+  );
+}
+
+// compositeLayers: fit none places layers at exact offsets and clips them.
+{
+  const red = await createPng(6, 5, 3, { r: 255, g: 0, b: 0 });
+  const green = await createPng(2, 2, 3, { r: 0, g: 255, b: 0 });
+  const placed = await compositeLayers(
+    [
+      { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+      { bytes: green, left: 2, top: 1, opacity: 1, visible: true },
+    ],
+    { fit: "none" },
+  );
+  assert.equal(placed.width, 6);
+  assert.equal(placed.height, 5);
+  assert.equal(placed.composited, 2);
+  assert.equal(placed.hidden, 0);
+  assert.equal(placed.outside, 0);
+  const placedRaw = await rawPixels(placed.bytes);
+  assertRgbaNear(rgbaAt(placedRaw, 0, 0), [255, 0, 0, 255], 2);
+  assertRgbaNear(rgbaAt(placedRaw, 2, 1), [0, 255, 0, 255], 2);
+  assertRgbaNear(rgbaAt(placedRaw, 3, 2), [0, 255, 0, 255], 2);
+  assertRgbaNear(rgbaAt(placedRaw, 4, 3), [255, 0, 0, 255], 2);
+  assertRgbaNear(rgbaAt(placedRaw, 1, 1), [255, 0, 0, 255], 2);
+
+  const blue = await createPng(2, 2, 3, { r: 0, g: 0, b: 255 });
+  const clipped = await compositeLayers(
+    [
+      { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+      { bytes: green, left: -1, top: -1, opacity: 1, visible: true },
+      { bytes: blue, left: -5, top: 0, opacity: 1, visible: true },
+    ],
+    { fit: "none" },
+  );
+  assert.equal(clipped.composited, 2);
+  assert.equal(clipped.outside, 1);
+  const clippedRaw = await rawPixels(clipped.bytes);
+  assertRgbaNear(rgbaAt(clippedRaw, 0, 0), [0, 255, 0, 255], 2);
+  assertRgbaNear(rgbaAt(clippedRaw, 1, 1), [255, 0, 0, 255], 2);
+
+  const rightClipped = await compositeLayers(
+    [
+      { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+      { bytes: green, left: 4, top: 3, opacity: 1, visible: true },
+    ],
+    { fit: "none" },
+  );
+  assert.equal(rightClipped.composited, 2);
+  assert.equal(rightClipped.outside, 0);
+  const rightRaw = await rawPixels(rightClipped.bytes);
+  assertRgbaNear(rgbaAt(rightRaw, 5, 4), [0, 255, 0, 255], 2);
+  assertRgbaNear(rgbaAt(rightRaw, 4, 3), [0, 255, 0, 255], 2);
+  assertRgbaNear(rgbaAt(rightRaw, 3, 3), [255, 0, 0, 255], 2);
+}
+
+// compositeLayers: opacity scales alpha and leaves colours unchanged.
+{
+  const transparent = await createPng(4, 4, 4, {
+    r: 0,
+    g: 0,
+    b: 0,
+    alpha: 0,
+  });
+  const red = await createPng(4, 4, 4, { r: 255, g: 0, b: 0, alpha: 1 });
+  const half = await compositeLayers(
+    [
+      { bytes: transparent, left: 0, top: 0, opacity: 1, visible: true },
+      { bytes: red, left: 0, top: 0, opacity: 0.5, visible: true },
+    ],
+    { fit: "none" },
+  );
+  const halfRaw = await rawPixels(half.bytes);
+  assertRgbaNear(rgbaAt(halfRaw, 1, 1), [255, 0, 0, 128], 2);
+  assertRgbaNear(rgbaAt(halfRaw, 3, 3), [255, 0, 0, 128], 2);
+
+  const zero = await compositeLayers(
+    [
+      { bytes: transparent, left: 0, top: 0, opacity: 1, visible: true },
+      { bytes: red, left: 0, top: 0, opacity: 0, visible: true },
+    ],
+    { fit: "none" },
+  );
+  const zeroRaw = await rawPixels(zero.bytes);
+  assert.ok(rgbaAt(zeroRaw, 1, 1)[3] <= 1, "opacity 0 should be transparent");
+
+  const one = await compositeLayers(
+    [
+      { bytes: transparent, left: 0, top: 0, opacity: 1, visible: true },
+      { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+    ],
+    { fit: "none" },
+  );
+  const oneRaw = await rawPixels(one.bytes);
+  assertRgbaNear(rgbaAt(oneRaw, 1, 1), [255, 0, 0, 255], 2);
+}
+
+// compositeLayers: hidden layers are skipped and counted.
+{
+  const red = await createPng(4, 4, 3, { r: 255, g: 0, b: 0 });
+  const green = await createPng(2, 2, 3, { r: 0, g: 255, b: 0 });
+  const blue = await createPng(2, 2, 3, { r: 0, g: 0, b: 255 });
+  const result = await compositeLayers(
+    [
+      { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+      { bytes: green, left: 0, top: 0, opacity: 1, visible: false },
+      { bytes: blue, left: 2, top: 2, opacity: 1, visible: true },
+    ],
+    { fit: "none" },
+  );
+  assert.equal(result.hidden, 1);
+  assert.equal(result.composited, 2);
+  assert.equal(result.outside, 0);
+  const raw = await rawPixels(result.bytes);
+  assertRgbaNear(rgbaAt(raw, 0, 0), [255, 0, 0, 255], 2);
+  assertRgbaNear(rgbaAt(raw, 2, 2), [0, 0, 255, 255], 2);
+
+  // The first layer sets the canvas size even when it is hidden.
+  const hiddenBase = await compositeLayers(
+    [
+      { bytes: green, left: 0, top: 0, opacity: 1, visible: false },
+      { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+    ],
+    { fit: "none" },
+  );
+  assert.equal(hiddenBase.width, 2);
+  assert.equal(hiddenBase.height, 2);
+  assert.equal(hiddenBase.hidden, 1);
+  assert.equal(hiddenBase.composited, 1);
+
+  await assert.rejects(
+    compositeLayers(
+      [{ bytes: red, left: 0, top: 0, opacity: 1, visible: false }],
+      { fit: "stretch" },
+    ),
+    /No visible layers to composite/,
+  );
+}
+
+// compositeLayers: canvas and total pixel limits are checked before decoding.
+{
+  const original = { ...IMAGE_LIMITS };
+  const red = await createPng(4, 4, 3, { r: 255, g: 0, b: 0 });
+  try {
+    IMAGE_LIMITS.maxPixels = 20;
+    await assert.rejects(
+      compositeLayers(
+        [{ bytes: red, left: 0, top: 0, opacity: 1, visible: true }],
+        { width: 5, height: 5, fit: "stretch" },
+      ),
+      /exceeds the maximum of 20 pixels/,
+    );
+
+    IMAGE_LIMITS.maxPixels = original.maxPixels;
+    IMAGE_LIMITS.maxSide = 5;
+    await assert.rejects(
+      compositeLayers(
+        [{ bytes: red, left: 0, top: 0, opacity: 1, visible: true }],
+        { width: 6, height: 4, fit: "stretch" },
+      ),
+      /exceeds the maximum side of 5 px/,
+    );
+
+    IMAGE_LIMITS.maxSide = original.maxSide;
+    IMAGE_LIMITS.maxTotalPixels = 20;
+    await assert.rejects(
+      compositeLayers(
+        [
+          { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+          { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+        ],
+        { fit: "stretch" },
+      ),
+      /Total decoded pixels 32 exceeds the maximum of 20 pixels/,
+    );
+    await assert.rejects(
+      contactSheet([red, red], {
+        columns: 2,
+        cell: 64,
+        gap: 0,
+        background: "white",
+      }),
+      /Total decoded pixels 32 exceeds the maximum of 20 pixels/,
+    );
+    // Hidden layers do not count towards the total.
+    const hiddenAllowed = await compositeLayers(
+      [
+        { bytes: red, left: 0, top: 0, opacity: 1, visible: false },
+        { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+      ],
+      { fit: "stretch" },
+    );
+    assert.equal(hiddenAllowed.composited, 1);
+    assert.equal(hiddenAllowed.hidden, 1);
+  } finally {
+    Object.assign(IMAGE_LIMITS, original);
+  }
+  const restored = await compositeLayers(
+    [{ bytes: red, left: 0, top: 0, opacity: 1, visible: true }],
+    { fit: "stretch" },
+  );
+  assert.equal(restored.width, 4);
+}
+
+// compositeLayers: JPEG layers work, SVG text layers are rejected.
+{
+  const red = await createPng(4, 4, 3, { r: 255, g: 0, b: 0 });
+  const jpeg = await sharp({
+    create: {
+      width: 2,
+      height: 2,
+      channels: 3,
+      background: { r: 0, g: 0, b: 255 },
+    },
+  })
+    .jpeg()
+    .toBuffer();
+  const result = await compositeLayers(
+    [
+      { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+      { bytes: jpeg, left: 1, top: 1, opacity: 1, visible: true },
+    ],
+    { fit: "none" },
+  );
+  const raw = await rawPixels(result.bytes);
+  assertRgbaNear(rgbaAt(raw, 1, 1), [0, 0, 255, 255], 20);
+  assertRgbaNear(rgbaAt(raw, 0, 0), [255, 0, 0, 255], 2);
+
+  const svgText = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">' +
+      '<text x="0" y="8">hello</text></svg>',
+  );
+  await assert.rejects(
+    compositeLayers(
+      [
+        { bytes: red, left: 0, top: 0, opacity: 1, visible: true },
+        { bytes: svgText, left: 0, top: 0, opacity: 1, visible: true },
+      ],
+      { fit: "none" },
+    ),
+    /unsupported image format/i,
+  );
+}
+
+// contactSheet: sheet dimensions follow the formula for several layouts.
+{
+  const image = await createPng(8, 8, 3, { r: 255, g: 0, b: 0 });
+  const cases = [
+    { n: 1, cell: 64, gap: 0, columns: 1, rows: 1, width: 64, height: 64 },
+    { n: 4, cell: 100, gap: 10, columns: 2, rows: 2, width: 210, height: 210 },
+    { n: 5, cell: 64, gap: 4, columns: 3, rows: 2, width: 200, height: 132 },
+    { n: 3, cell: 64, gap: 0, columns: 2, rows: 2, width: 128, height: 128 },
+    { n: 7, cell: 64, gap: 2, columns: 1, rows: 7, width: 64, height: 460 },
+  ];
+  for (const item of cases) {
+    const images = Array.from({ length: item.n }, () => image);
+    const options = {
+      cell: item.cell,
+      gap: item.gap,
+      background: "white",
+    };
+    if (item.n !== 4 && item.n !== 5) options.columns = item.columns;
+    const result = await contactSheet(images, options);
+    assert.equal(result.ext, "png");
+    assert.equal(result.columns, item.columns, `n=${item.n}`);
+    assert.equal(result.rows, item.rows, `n=${item.n}`);
+    assert.equal(result.width, item.width, `n=${item.n}`);
+    assert.equal(result.height, item.height, `n=${item.n}`);
+    const info = await inspectImage(result.bytes);
+    assert.equal(info.type, "png");
+    assert.equal(info.width, item.width);
+    assert.equal(info.height, item.height);
+  }
+
+  // Explicit columns match the default when they are the same.
+  const explicit = await contactSheet(
+    Array.from({ length: 5 }, () => image),
+    { columns: 3, cell: 64, gap: 4, background: "white" },
+  );
+  assert.equal(explicit.columns, 3);
+  assert.equal(explicit.rows, 2);
+
+  await assert.rejects(
+    contactSheet(
+      Array.from({ length: 25 }, () => image),
+      { cell: 64, gap: 0, background: "white" },
+    ),
+    /between 1 and 24 images/,
+  );
+  await assert.rejects(
+    contactSheet([image], { cell: 63, gap: 0, background: "white" }),
+    /between 64 and 1024/,
+  );
+  await assert.rejects(
+    contactSheet(Array.from({ length: 24 }, () => image), {
+      columns: 1,
+      cell: 1024,
+      gap: 64,
+      background: "white",
+    }),
+    /exceeds the maximum side/,
+  );
+}
+
+// contactSheet: background, transparent gaps, centring and no enlargement.
+{
+  const small = await createPng(8, 8, 3, { r: 255, g: 0, b: 0 });
+  const transparent = await contactSheet(
+    [small, small, small],
+    { columns: 2, cell: 64, gap: 8, background: "transparent" },
+  );
+  assert.equal(transparent.width, 136);
+  assert.equal(transparent.height, 136);
+  const transparentRaw = await rawPixels(transparent.bytes);
+  assert.equal(transparentRaw.channels, 4);
+  assert.equal(rgbaAt(transparentRaw, 68, 10)[3], 0);
+  assert.equal(rgbaAt(transparentRaw, 10, 68)[3], 0);
+  assertRgbaNear(rgbaAt(transparentRaw, 32, 32), [255, 0, 0, 255], 2);
+
+  const white = await contactSheet(
+    [small, small],
+    { columns: 2, cell: 64, gap: 8, background: "white" },
+  );
+  assert.equal(white.width, 136);
+  assert.equal(white.height, 64);
+  const whiteRaw = await rawPixels(white.bytes);
+  assertRgbaNear(rgbaAt(whiteRaw, 68, 10), [255, 255, 255, 255], 2);
+  assertRgbaNear(rgbaAt(whiteRaw, 0, 0), [255, 255, 255, 255], 2);
+
+  // An 8x8 image stays 8x8 inside a 64x64 cell, centred at 28,28.
+  const centred = await contactSheet(
+    [small],
+    { columns: 1, cell: 64, gap: 0, background: "white" },
+  );
+  const centredRaw = await rawPixels(centred.bytes);
+  assertRgbaNear(rgbaAt(centredRaw, 27, 27), [255, 255, 255, 255], 2);
+  assertRgbaNear(rgbaAt(centredRaw, 28, 28), [255, 0, 0, 255], 2);
+  assertRgbaNear(rgbaAt(centredRaw, 35, 35), [255, 0, 0, 255], 2);
+  assertRgbaNear(rgbaAt(centredRaw, 36, 36), [255, 255, 255, 255], 2);
+
+  const black = await contactSheet([small], {
+    columns: 1,
+    cell: 64,
+    gap: 0,
+    background: "black",
+  });
+  const blackRaw = await rawPixels(black.bytes);
+  assertRgbaNear(rgbaAt(blackRaw, 0, 0), [0, 0, 0, 255], 2);
+}
+
+// The PNG/JPEG-only loader block still holds after composite and sheet ops.
+{
+  const red = await createPng(4, 4, 3, { r: 255, g: 0, b: 0 });
+  await contactSheet([red], {
+    columns: 1,
+    cell: 64,
+    gap: 0,
+    background: "white",
+  });
+  const svg = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">' +
+      '<text x="0" y="8">blocked</text></svg>',
+  );
+  await assert.rejects(inspectImage(svg), /unsupported image format/i);
+  await assert.rejects(
+    compositeLayers(
+      [{ bytes: svg, left: 0, top: 0, opacity: 1, visible: true }],
+      { fit: "stretch" },
+    ),
+    /unsupported image format/i,
+  );
+  await assert.rejects(
+    resizeImage(svg, { width: 2, fit: "inside" }),
+    /unsupported image format/i,
   );
 }
 
