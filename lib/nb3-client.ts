@@ -22,6 +22,7 @@ export type Nb3Response = {
   images: Nb3Image[];
   usage: Nb3Usage | null;
   costUsd: number | null;
+  warning: string | null;
 };
 
 export type Nb3ImageSize = "1K" | "2K" | "4K" | "8K";
@@ -156,5 +157,6 @@ export async function requestNb3(body: Nb3Request): Promise<Nb3Response> {
     images,
     usage: toUsage(payload.usage),
     costUsd: toCost(payload.costUsd),
+    warning: typeof payload.warning === "string" ? payload.warning : null,
   };
 }

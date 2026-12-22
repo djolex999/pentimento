@@ -35,8 +35,8 @@ registerHooks({
   },
 });
 
-const { buildKieInput, isHttpsUrl, assertKieMime } = await import("../lib/kie.ts");
-const { buildBody, editPrompt, MAX_EDIT_REFERENCES } = await import(NB3_URL);
+const { buildKieInput, isHttpsUrl, assertKieMime, runKie } = await import("../lib/kie.ts");
+const { buildBody, editPrompt, MAX_EDIT_REFERENCES, runNb3 } = await import(NB3_URL);
 
 const image = { mime: "image/png", data: "abc" };
 
@@ -208,5 +208,106 @@ assert.throws(
     }),
   /at most 6 reference images/,
 );
+
+// --- runKie and runNb3 against fakes: a paid result must survive network trouble ---
+const realFetch = globalThis.fetch;
+const realSetTimeout = globalThis.setTimeout;
+process.env.KIE_API_KEY = "fake";
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+const done = (urls) =>
+  json({ code: 200, data: { state: "success", creditsConsumed: 4, resultJson: JSON.stringify({ resultUrls: urls }) } });
+
+async function withKie({ create, status, download }, check) {
+  const seen = { create: 0, status: 0, download: 0 };
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes("createTask")) return create ? create(++seen.create) : (seen.create++, json({ code: 200, data: { taskId: "T1" } }));
+    if (u.includes("recordInfo")) return status(++seen.status);
+    seen.download += 1;
+    return download ? download(u) : new Response("img", { headers: { "content-type": "image/png" } });
+  };
+  // Run the waits between attempts at once.
+  globalThis.setTimeout = (fn) => realSetTimeout(fn, 0);
+  try {
+    await check(() => runKie({ op: "transparent", prompt: "x" }), seen);
+  } finally {
+    globalThis.fetch = realFetch;
+    globalThis.setTimeout = realSetTimeout;
+  }
+}
+const billed = (pattern, maybeBilled) => (error) => {
+  assert.match(error.message, pattern);
+  assert.equal(error.maybeBilled, maybeBilled);
+  return true;
+};
+const URLS = ["https://x/a.png", "https://x/b.png"];
+
+// Three different blips in a row, then success.
+await withKie(
+  {
+    status: (n) => {
+      if (n === 1) return new Response("<html>", { status: 502 });
+      if (n === 2) throw new TypeError("fetch failed");
+      return n === 3 ? json({ code: 500, msg: "busy" }) : done(URLS);
+    },
+  },
+  async (run, seen) => {
+    const result = await run();
+    assert.equal(result.images.length, 2);
+    assert.equal(result.costUsd, 0.02);
+    assert.equal(result.warning, undefined);
+    assert.equal(seen.create, 1, "the paid task must be created once");
+  },
+);
+// Gives up after 5 failures in a row, naming the task.
+await withKie({ status: () => new Response("", { status: 503 }) }, async (run, seen) => {
+  await assert.rejects(run(), billed(/Kie task T1/, true));
+  assert.equal(seen.status, 5);
+});
+// A refusal is not retried.
+await withKie({ status: () => json({ code: 401, msg: "bad key" }) }, async (run, seen) => {
+  await assert.rejects(run(), billed(/bad key.*T1/, true));
+  assert.equal(seen.status, 1);
+});
+// One image cannot be downloaded: the other is kept and the link is reported.
+await withKie(
+  {
+    status: () => done(URLS),
+    download: (u) => (u.endsWith("b.png") ? new Response("", { status: 503 }) : new Response("img")),
+  },
+  async (run, seen) => {
+    const result = await run();
+    assert.equal(result.images.length, 1);
+    assert.match(result.warning, /1 of 2 .*T1.*https:\/\/x\/b\.png/);
+    assert.equal(seen.download, 4);
+  },
+);
+await withKie({ status: () => done(URLS), download: () => new Response("", { status: 404 }) }, async (run) => {
+  await assert.rejects(run(), billed(/no image could be downloaded.*a\.png.*b\.png/, true));
+});
+// Task creation is never resent; only a clear refusal counts as free.
+await withKie({ create: () => json({ code: 402, msg: "no credits" }) }, async (run) => {
+  await assert.rejects(run(), billed(/no credits/, false));
+});
+await withKie({ create: () => { throw new TypeError("socket closed"); } }, async (run, seen) => {
+  await assert.rejects(run(), billed(/socket closed/, true));
+  assert.equal(seen.create, 1);
+});
+
+// Google: the SDK must not resend a paid request, and a 4xx is free.
+process.env.GEMINI_API_KEY = "fake";
+for (const [status, maybeBilled] of [[400, false], [429, false], [503, true]]) {
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return json({ error: { message: "m", code: status } }, status);
+  };
+  try {
+    await assert.rejects(runNb3({ op: "transparent", prompt: "x" }), billed(/Gemini request failed/, maybeBilled));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(calls, 1, `HTTP ${status} must be sent once`);
+}
 
 console.log("kie checks passed");

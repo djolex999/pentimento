@@ -59,7 +59,12 @@ export type Nb3Usage = {
   total: number;
 };
 
-export type Nb3Result = { images: Nb3Image[]; usage: Nb3Usage | null; costUsd?: number };
+export type Nb3Result = {
+  images: Nb3Image[];
+  usage: Nb3Usage | null;
+  costUsd?: number;
+  warning?: string; // set when only part of a paid result could be fetched
+};
 
 type ContentBlock = { type: string; data?: string; mime_type?: string };
 type Step = { type: string; content?: ContentBlock[] };
@@ -84,7 +89,10 @@ function toUsage(raw: RawUsage | undefined): Nb3Usage | null {
 // shortcut: `interactions` is v1beta and may not be in the SDK typings yet; cast to a minimal shape. Replace with SDK types once they ship.
 type InteractionsClient = {
   interactions: {
-    create(body: Record<string, unknown>): Promise<RawInteraction>;
+    create(
+      body: Record<string, unknown>,
+      options?: { maxRetries?: number },
+    ): Promise<RawInteraction>;
   };
 };
 
@@ -92,6 +100,8 @@ export class Nb3Error extends Error {
   constructor(
     message: string,
     public status = 500,
+    // True when the provider may have accepted, and so billed, the request.
+    public maybeBilled = false,
   ) {
     super(message);
   }
@@ -321,14 +331,24 @@ export function buildBody(req: Nb3Request): Record<string, unknown> {
   }
 }
 
+// A 4xx answer means the request was refused before any generation ran.
+function isRejection(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === "number" && status >= 400 && status < 500 && status !== 408;
+}
+
 export async function runNb3(req: Nb3Request): Promise<Nb3Result> {
   let interaction: RawInteraction;
   try {
-    interaction = await client().interactions.create(buildBody(req));
+    // The SDK resends a failed request up to 4 times by default, also after a
+    // timeout, and each resend can be billed as a new generation.
+    interaction = await client().interactions.create(buildBody(req), {
+      maxRetries: 0,
+    });
   } catch (e) {
     if (e instanceof Nb3Error) throw e;
     const msg = e instanceof Error ? e.message : "unknown error";
-    throw new Nb3Error(`Gemini request failed: ${msg}`, 502);
+    throw new Nb3Error(`Gemini request failed: ${msg}`, 502, !isRejection(e));
   }
 
   const images: Nb3Image[] = [];
@@ -340,6 +360,8 @@ export async function runNb3(req: Nb3Request): Promise<Nb3Result> {
       }
     }
   }
-  if (images.length === 0) throw new Nb3Error("Model returned no images", 502);
+  if (images.length === 0) {
+    throw new Nb3Error("Model returned no images", 502, true);
+  }
   return { images, usage: toUsage(interaction.usage) };
 }
