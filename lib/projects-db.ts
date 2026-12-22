@@ -1,6 +1,9 @@
 import {
   MAX_PROJECTS,
+  copyProjectName,
   imageKey,
+  isSaveConflict,
+  nextUpdatedAt,
   parseProjectRecord,
   projectsToPrune,
   sanitizeProjectName,
@@ -26,6 +29,14 @@ export class ProjectsDbError extends Error {
   constructor(message: string, cause?: unknown) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = "ProjectsDbError";
+  }
+}
+
+// The stored project is not the version this tab last loaded or saved.
+export class ProjectConflictError extends ProjectsDbError {
+  constructor() {
+    super("The project was changed in another tab.");
+    this.name = "ProjectConflictError";
   }
 }
 
@@ -366,6 +377,8 @@ export type SaveProjectInput = {
   layers: (StoredLayer & { data: string })[];
   thumbnail?: Blob | null;
   dirtyLayerIds?: ReadonlySet<string>;
+  // updatedAt of the version being replaced; null for a new project.
+  expectedUpdatedAt: number | null;
 };
 
 export async function saveProject(
@@ -461,6 +474,13 @@ export async function saveProject(
       const imagesStore = transaction.objectStore(IMAGES_STORE);
 
       const write = () => {
+        const existing = parseProjectRecord(rawExisting);
+        // Checked inside the write transaction, so two tabs cannot both pass.
+        if (isSaveConflict(existing?.updatedAt ?? null, input.expectedUpdatedAt)) {
+          fail(new ProjectConflictError());
+          return;
+        }
+
         for (const layer of input.layers) {
           const key = imageKey(input.id, layer.id);
           if (pendingImages.has(key)) continue;
@@ -474,7 +494,6 @@ export async function saveProject(
           }
         }
 
-        const existing = parseProjectRecord(rawExisting);
         const thumbnail =
           input.thumbnail === undefined
             ? (existing?.thumbnail ?? null)
@@ -484,7 +503,7 @@ export async function saveProject(
           id: input.id,
           name,
           createdAt: requestedCreatedAt ?? existing?.createdAt ?? now,
-          updatedAt: now,
+          updatedAt: nextUpdatedAt(now, existing?.updatedAt ?? null),
           settings: input.settings,
           layers: input.layers.map(toStoredLayer),
           thumbnail,
@@ -542,7 +561,11 @@ export async function saveProject(
   }
 }
 
-export async function renameProject(id: string, name: string): Promise<void> {
+// Returns the project's new updatedAt and the one it replaced.
+export async function renameProject(
+  id: string,
+  name: string,
+): Promise<{ updatedAt: number; previousUpdatedAt: number }> {
   const safeName = sanitizeProjectName(name);
   if (!safeName) {
     throw new ProjectsDbError(
@@ -555,8 +578,9 @@ export async function renameProject(id: string, name: string): Promise<void> {
     const transaction = database.transaction(PROJECTS_STORE, "readwrite");
     const store = transaction.objectStore(PROJECTS_STORE);
 
-    await new Promise<void>((resolve, reject) => {
+    return await new Promise<{ updatedAt: number; previousUpdatedAt: number }>((resolve, reject) => {
       let settled = false;
+      let versions = { updatedAt: 0, previousUpdatedAt: 0 };
 
       const fail = (error: unknown) => {
         if (settled) return;
@@ -572,7 +596,7 @@ export async function renameProject(id: string, name: string): Promise<void> {
       transaction.oncomplete = () => {
         if (settled) return;
         settled = true;
-        resolve();
+        resolve(versions);
       };
       transaction.onerror = () =>
         fail(
@@ -601,7 +625,11 @@ export async function renameProject(id: string, name: string): Promise<void> {
         const next: ProjectRecord = {
           ...existing,
           name: safeName,
-          updatedAt: Date.now(),
+          updatedAt: nextUpdatedAt(Date.now(), existing.updatedAt),
+        };
+        versions = {
+          updatedAt: next.updatedAt,
+          previousUpdatedAt: existing.updatedAt,
         };
         const putRequest = store.put(next);
         putRequest.onerror = () => fail(putRequest.error);
@@ -688,14 +716,9 @@ export async function duplicateProject(
         }
 
         const now = Date.now();
-        const suffix = " copy";
-        const base = existing.name.slice(0, 60 - suffix.length).trimEnd();
-        const copyName =
-          sanitizeProjectName(`${base || "Untitled"}${suffix}`) ??
-          "Untitled copy";
         const next: ProjectRecord = {
           id: newId,
-          name: copyName,
+          name: copyProjectName(existing.name),
           createdAt: now,
           updatedAt: now,
           settings: { ...existing.settings },

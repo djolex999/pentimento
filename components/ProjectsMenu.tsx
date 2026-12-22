@@ -320,7 +320,7 @@ export function ProjectsMenu({
             <span className="sr-only">
               {warning
                 ? "Warning: changes are not being saved."
-                : "Notice: a project limit notice is waiting."}
+                : "Notice: a project message is waiting."}
             </span>
             <span
               aria-hidden="true"

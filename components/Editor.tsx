@@ -3,13 +3,13 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
   type CSSProperties,
   type DragEvent,
-  type KeyboardEvent,
 } from "react";
 import Image from "next/image";
 import type Konva from "konva";
@@ -114,6 +114,11 @@ const PENDING_LABELS: Record<BusyAction, string> = {
   normals: "Building the normals map…",
   upscale: "Upscaling… 4K can take a few minutes.",
 };
+
+// A deleted layer, kept in memory so the deletion can be undone.
+type DeletedLayer = { layer: LayerItem; index: number };
+// shortcut: 20 undo steps, layer deletes only; build a real history if other actions need undo
+const MAX_UNDO = 20;
 
 type Placement = {
   x: number;
@@ -284,6 +289,7 @@ function UploadControl({ busy, uploading, variant, onChange }: UploadControlProp
 export function Editor() {
   const [layers, setLayers] = useState<LayerItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState<DeletedLayer[]>([]);
   const [prompt, setPrompt] = useState("");
   const [layerCount, setLayerCount] = useState(4);
   const [imageSize, setImageSize] = useState<Nb3ImageSize>("2K");
@@ -333,6 +339,7 @@ export function Editor() {
   const busy = pending !== null;
 
   const resetTransientState = useCallback(() => {
+    setDeleted([]);
     setAnalysis(null);
     setAnalysisError(null);
     setSplitCheck(null);
@@ -670,8 +677,15 @@ export function Editor() {
   function deleteLayer(id: string) {
     const index = layers.findIndex((layer) => layer.id === id);
     if (index < 0) return;
+    const removed = layers[index];
     const next = layers.filter((layer) => layer.id !== id);
     setLayers(next);
+    if (removed) {
+      setDeleted((current) => [
+        ...current.slice(1 - MAX_UNDO),
+        { layer: removed, index },
+      ]);
+    }
     if (maskMode && selectedId === id) {
       setMaskMode(false);
       setStrokes([]);
@@ -680,6 +694,18 @@ export function Editor() {
       const replacement = next[Math.min(index, next.length - 1)];
       setSelectedId(replacement?.id ?? null);
     }
+  }
+
+  function undoDelete() {
+    const last = deleted[deleted.length - 1];
+    if (busy || !last) return;
+    setDeleted((current) => current.slice(0, -1));
+    setLayers((current) => [
+      ...current.slice(0, last.index),
+      last.layer,
+      ...current.slice(last.index),
+    ]);
+    selectLayer(last.layer.id);
   }
 
   function openMaskTool() {
@@ -702,8 +728,7 @@ export function Editor() {
     setStrokes([]);
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const target = event.target;
     if (
       target instanceof HTMLElement &&
@@ -714,9 +739,29 @@ export function Editor() {
     }
     if (busy) return;
     const key = event.key.toLowerCase();
+    if (
+      key === "z" &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
+      if (deleted.length === 0) return;
+      event.preventDefault();
+      undoDelete();
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (key === "v" && maskMode) closeMaskTool();
     if (key === "b" && !maskMode && selectedLayer) openMaskTool();
-  }
+  });
+
+  // On the window: after a click on Delete the focused button is gone, so a
+  // handler on the editor element would never see the shortcut.
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => handleKeyDown(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
 
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
@@ -1245,6 +1290,7 @@ export function Editor() {
     }
   }
 
+  const lastDeleted = deleted[deleted.length - 1] ?? null;
   const statusText = pending ? PENDING_LABELS[pending] : "Ready";
   const saveWarning = !storageAvailable
     ? "Browser storage is not available, projects will not be saved."
@@ -1259,7 +1305,6 @@ export function Editor() {
 
   return (
     <div
-      onKeyDown={handleKeyDown}
       className="flex h-dvh flex-col bg-app text-ink"
     >
       <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-panel px-3">
@@ -1521,25 +1566,54 @@ export function Editor() {
             </div>
           ) : null}
 
-          {error ? (
-            <div
-              role="alert"
-              className="absolute inset-x-3 bottom-3 z-20 mx-auto flex max-w-lg items-start gap-3 rounded-xl border border-danger/40 bg-panel px-3.5 py-3 shadow-2xl"
-            >
-              <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
-              <p className="min-w-0 flex-1 text-ui leading-snug text-ink [overflow-wrap:anywhere]">
-                {error}
-              </p>
-              <button
-                type="button"
-                onClick={() => setError(null)}
-                aria-label="Dismiss error"
-                className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-dim hover:bg-hover hover:text-ink"
+          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-col items-center gap-2">
+            {lastDeleted ? (
+              <div
+                role="status"
+                className="pointer-events-auto flex max-w-lg items-center gap-3 rounded-xl border border-line-strong bg-panel px-3.5 py-2 shadow-2xl"
               >
-                <CloseIcon className="h-4 w-4" />
-              </button>
-            </div>
-          ) : null}
+                <p className="min-w-0 truncate text-ui text-ink">
+                  Deleted {lastDeleted.layer.name}
+                </p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={undoDelete}
+                  title="Undo delete (Cmd or Ctrl + Z)"
+                  className="shrink-0 rounded-md px-2 py-1 text-ui font-semibold text-accent hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleted([])}
+                  aria-label="Dismiss undo"
+                  className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-dim hover:bg-hover hover:text-ink"
+                >
+                  <CloseIcon className="h-4 w-4" />
+                </button>
+              </div>
+            ) : null}
+            {error ? (
+              <div
+                role="alert"
+                className="pointer-events-auto flex w-full max-w-lg items-start gap-3 rounded-xl border border-danger/40 bg-panel px-3.5 py-3 shadow-2xl"
+              >
+                <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
+                <p className="min-w-0 flex-1 text-ui leading-snug text-ink [overflow-wrap:anywhere]">
+                  {error}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setError(null)}
+                  aria-label="Dismiss error"
+                  className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-dim hover:bg-hover hover:text-ink"
+                >
+                  <CloseIcon className="h-4 w-4" />
+                </button>
+              </div>
+            ) : null}
+          </div>
         </main>
 
         <aside

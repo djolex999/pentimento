@@ -6,7 +6,8 @@
     "dev": "next dev -H localhost",
     "build": "next build",
     "start": "next start -H localhost",
-    "lint": "eslint"
+    "lint": "eslint",
+    "check": "npm run lint && npm run build && tsc --noEmit && node scripts/run-checks.mjs && npm run check --prefix mcp"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
