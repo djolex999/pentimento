@@ -1,9 +1,13 @@
 import { AnalyzeError, analyzeImage } from "@/lib/analyze";
+import { rejectForeignRequest } from "@/lib/api-guard";
 import { isImageInput } from "@/lib/image-input";
 
 const MAX_PROMPT_CHARS = 4000;
 
 export async function POST(request: Request) {
+  const rejected = rejectForeignRequest(request);
+  if (rejected) return rejected;
+
   let body: unknown;
   try {
     body = await request.json();

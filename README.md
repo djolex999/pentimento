@@ -158,6 +158,8 @@ Agents can run the same operations on image files through a local MCP server: se
 ## Things to know
 
 - **Cost and privacy.** Every generation is a paid API call, and the images you upload are sent to Google (or to Kie.ai if you turn that on) through your server. The cost shown in the status bar is an estimate from published token rates and resets when you reload; the provider's billing page is the real figure. A split returns several images, so it costs several times a single image.
+- **The API routes have no login.** They refuse requests from other websites, and `npm run dev` and `npm start` listen on this computer only. Use `http://localhost:3000`; `http://127.0.0.1:3000` may not answer. To open the app from another device or host it, run `npx next start -H 0.0.0.0`, and put your own login in front first: anyone who can reach the routes can spend your key.
+- **Failed calls.** A request to Google is sent once and never repeated automatically, because a repeat can be billed again. With Kie, short network failures are retried without starting a new job, and if some images cannot be downloaded you still get the others plus the missing links.
 - **Occlusion is the hard case.** When something in front hides part of a subject, such as grass over paws, the model has to invent the hidden part. The image check warns about this and suggests giving the front object its own layer, but it cannot prevent the redraw.
 - **Long requests.** The server waits for the model inside one request. That is fine locally; on a host with a short function time limit a large split can time out.
 - **Generations are slow.** Expect roughly 10 to 60 seconds per call, longer at higher sizes and thinking levels.
@@ -174,6 +176,7 @@ Agents can run the same operations on image files through a local MCP server: se
 npm run lint
 npx tsc --noEmit
 npm run build
+node --experimental-strip-types --no-warnings scripts/api-guard.check.mjs
 node --experimental-strip-types --no-warnings scripts/aspect.check.mjs
 node --experimental-strip-types --no-warnings scripts/cost.check.mjs
 node --experimental-strip-types --no-warnings scripts/grid-diff.check.mjs

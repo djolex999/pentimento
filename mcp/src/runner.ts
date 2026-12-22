@@ -1,5 +1,5 @@
 import { runKie } from "../../lib/kie";
-import { runNb3, type Nb3Request, type Nb3Result } from "../../lib/nb3";
+import { Nb3Error, runNb3, type Nb3Request, type Nb3Result } from "../../lib/nb3";
 
 const KIE_OPS: ReadonlySet<Nb3Request["op"]> = new Set([
   "transparent",
@@ -23,14 +23,14 @@ export function createRunner(
     const kieMode = env.NB3_PROVIDER === "kie";
     if (kieMode && KIE_OPS.has(req.op)) {
       if (!env.KIE_API_KEY) {
-        throw new Error(
+        throw new Nb3Error(
           "KIE_API_KEY is not set. Set it in the server's env, or unset NB3_PROVIDER to use Google.",
         );
       }
       return impl.runKie(req);
     }
     if (!env.GEMINI_API_KEY) {
-      throw new Error(
+      throw new Nb3Error(
         kieMode
           ? `The "${req.op}" operation runs on Google only (Kie supports transparent, split and edit). Set GEMINI_API_KEY to use it.`
           : "GEMINI_API_KEY is not set. Set it, or set NB3_PROVIDER=kie and KIE_API_KEY to run transparent, split and edit through Kie.",

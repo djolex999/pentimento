@@ -7,7 +7,12 @@ import {
 } from "../../lib/aspect";
 import { estimateCostUsd, formatUsd } from "../../lib/cost";
 import { imageSize as readImageSize } from "../../lib/image-size";
-import type { Nb3Image, Nb3Request, Nb3Result } from "../../lib/nb3";
+import {
+  Nb3Error,
+  type Nb3Image,
+  type Nb3Request,
+  type Nb3Result,
+} from "../../lib/nb3";
 import { parseNb3Request } from "../../lib/nb3-validate";
 import { estimateOpCostUsd, formatBudget, type Budget } from "./budget";
 import { IMAGE_LIMITS, resizeImage } from "./image-ops";
@@ -165,6 +170,9 @@ type LoadedImage = {
 const CANCELLED_MESSAGE =
   "Cancelled. The provider call may still be billed; the estimate was counted.";
 
+// Both providers need some text; the layer count is added by the request itself.
+const DEFAULT_SPLIT_PROMPT = "Separate the main elements of the picture.";
+
 const PROVIDER_COST_NOTE =
   "Spends money on the image provider; the estimate is checked against the session cap first.";
 
@@ -219,6 +227,44 @@ function outputExtension(mime: string): "png" | "jpg" {
   if (base === "image/png") return "png";
   if (base === "image/jpeg" || base === "image/jpg") return "jpg";
   throw new Error(`The model returned an unsupported image type: ${mime}`);
+}
+
+type PreparedImage =
+  | {
+      kind: "raster";
+      index: number; // position in the provider's answer
+      bytes: Buffer;
+      width: number;
+      height: number;
+      ext: "png" | "jpg";
+    }
+  | { kind: "svg"; index: number; bytes: Buffer };
+
+function prepareImage(image: Nb3Image, index: number): PreparedImage {
+  const bytes = Buffer.from(image.data, "base64");
+  if (image.mime.toLowerCase().includes("svg")) {
+    const text = bytes.toString("utf8");
+    if (!text.includes("<svg")) {
+      throw new Error("The model returned an SVG file that is not valid SVG");
+    }
+    // Active content: a script element, an event-handler attribute
+    // (onload=, onclick=...) or a javascript: link.
+    if (/<script|\son[a-z]+\s*=|javascript:/i.test(text)) {
+      throw new Error(
+        "The SVG contained active content (a script, an event handler or a javascript: link) and was not written",
+      );
+    }
+    return { kind: "svg", index, bytes };
+  }
+  const size = readImageSize(bytes);
+  return {
+    kind: "raster",
+    index,
+    bytes,
+    width: size.width,
+    height: size.height,
+    ext: outputExtension(image.mime),
+  };
 }
 
 async function loadImage(guard: PathGuard, filePath: string): Promise<LoadedImage> {
@@ -359,8 +405,17 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
         intervalMs,
       );
     } catch (error) {
-      reservation.settle(0);
-      throw error;
+      // Only a call known to be refused before any generation is free. Anything
+      // else (timeout, no images, unknown) may be billed, so it counts.
+      if (error instanceof Nb3Error && !error.maybeBilled) {
+        reservation.settle(0);
+        throw error;
+      }
+      reservation.settle(estimate);
+      const message = error instanceof Error ? error.message : "Unexpected error";
+      return errorResult(
+        `${message}\nThe provider may have billed this call, so its estimate was counted: ≈ ${formatUsd(estimate)} (${formatBudget(deps.budget)}).`,
+      );
     }
 
     if (outcome.status === "cancelled") {
@@ -383,49 +438,23 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
       Number.isFinite(reported) && reported >= 0 ? reported : estimate;
     reservation.settle(actualCost);
 
-    type PreparedImage =
-      | {
-          kind: "raster";
-          image: Nb3Image;
-          bytes: Buffer;
-          width: number;
-          height: number;
-          ext: "png" | "jpg";
-        }
-      | { kind: "svg"; image: Nb3Image; bytes: Buffer };
+    const costLine = `cost ≈ ${formatUsd(actualCost)} (${formatBudget(deps.budget)})`;
 
-    // Validate every image before writing any file, so a bad SVG returned in
-    // the same call cannot leave a partial set of outputs behind.
-    const prepared: PreparedImage[] = result.images.map(
-      (image): PreparedImage => {
-        const bytes = Buffer.from(image.data, "base64");
-        if (image.mime.toLowerCase().includes("svg")) {
-          const text = bytes.toString("utf8");
-          if (!text.includes("<svg")) {
-            throw new Error(
-              "The model returned an SVG file that is not valid SVG",
-            );
-          }
-          // Active content: a script element, an event-handler attribute
-          // (onload=, onclick=...) or a javascript: link.
-          if (/<script|\son[a-z]+\s*=|javascript:/i.test(text)) {
-            throw new Error(
-              "The SVG contained active content (a script, an event handler or a javascript: link) and was not written",
-            );
-          }
-          return { kind: "svg", image, bytes };
-        }
-        const size = readImageSize(bytes);
-        return {
-          kind: "raster",
-          image,
-          bytes,
-          width: size.width,
-          height: size.height,
-          ext: outputExtension(image.mime),
-        };
-      },
-    );
+    // The images are paid for: one that cannot be used is skipped and named in
+    // the reply, and the others are still written.
+    const prepared: PreparedImage[] = [];
+    const skipped: string[] = [];
+    result.images.forEach((image, index) => {
+      try {
+        prepared.push(prepareImage(image, index));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unexpected error";
+        skipped.push(`Skipped image ${index + 1} of ${result.images.length}: ${message}`);
+      }
+    });
+    if (prepared.length === 0) {
+      return errorResult([...skipped, costLine].join("\n"));
+    }
 
     const firstRaster = prepared[0];
     const returnedSize =
@@ -481,19 +510,30 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
       | { kind: "svg"; filePath: string; byteLength: number };
 
     const written: WrittenFile[] = [];
-    for (let index = 0; index < prepared.length; index += 1) {
-      const item = prepared[index];
+    for (const item of prepared) {
       const stem =
-        options.stems[index] ??
+        options.stems[item.index] ??
         options.stems[options.stems.length - 1] ??
         "image";
-      const filePath = await deps.guard.writeOutputFile(
-        outDir,
-        stem,
-        options.request.op,
-        item.bytes,
-        item.kind === "svg" ? "svg" : item.ext,
-      );
+      let filePath: string;
+      try {
+        filePath = await deps.guard.writeOutputFile(
+          outDir,
+          stem,
+          options.request.op,
+          item.bytes,
+          item.kind === "svg" ? "svg" : item.ext,
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unexpected error";
+        return errorResult(
+          [
+            `Could not write image ${item.index + 1} of ${result.images.length}: ${message}`,
+            ...written.map((file) => `Already written: ${file.filePath}`),
+            costLine,
+          ].join("\n"),
+        );
+      }
       written.push(
         item.kind === "svg"
           ? { kind: "svg", filePath, byteLength: item.bytes.length }
@@ -519,7 +559,6 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
 
     if (
       options.request.op === "svg" &&
-      prepared.length > 0 &&
       !prepared.some((item) => item.kind === "svg")
     ) {
       lines.push(
@@ -563,7 +602,9 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
       );
     }
 
-    lines.push(`cost ≈ ${formatUsd(actualCost)} (${formatBudget(deps.budget)})`);
+    lines.push(...skipped);
+    if (result.warning) lines.push(`Warning: ${result.warning}`);
+    lines.push(costLine);
     return textResult(lines.join("\n"));
   }
 
@@ -586,7 +627,7 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
         const input = await loadImage(deps.guard, args.path);
         const body: Nb3Request = {
           op: "layers",
-          prompt: (args.prompt ?? "").trim(),
+          prompt: args.prompt?.trim() || DEFAULT_SPLIT_PROMPT,
           image: input.image,
           layerCount: args.parts,
           imageSize: args.size,

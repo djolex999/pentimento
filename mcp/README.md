@@ -2,7 +2,7 @@
 
 Lets an AI agent (Claude Code, Claude Desktop, any MCP client) run Pentimento's Nano Banana 3 operations on image files, without the browser. It reuses the same model code, keys and providers as the web app. Local only: one stdio process, nothing is hosted.
 
-Status: new. The tools are tested with a stubbed model and over real stdio, but none has been run against the live APIs yet. Start with a small spend cap.
+Status: new. The tools are tested with a stubbed model and over real stdio. All paid tools except `pentimento_svg` were also run once against the live APIs on 2026-12-13. Start with a small spend cap.
 
 ## Install
 
@@ -57,7 +57,7 @@ Paid tools take file paths, call a model provider, write new PNG, JPEG or SVG fi
 
 | Tool | Inputs | What it does |
 | --- | --- | --- |
-| `pentimento_split` | `path`, `parts` (3 to 6, default 4), `prompt?`, `size` | Splits one image into registered full-canvas layers. One file per layer. |
+| `pentimento_split` | `path`, `parts` (3 to 6, default 4), `prompt?`, `size` | Splits one image into registered full-canvas layers. One file per layer. Without a `prompt` it separates the main elements. |
 | `pentimento_transparent` | `prompt`, `size`, `aspectRatio?` | Generates a PNG with a transparent background from text. |
 | `pentimento_edit` | `path`, `prompt`, `references?` (up to 6), `size`, `resizeToInput?` (default false) | Edits an image with a prompt and optional reference images. The aspect ratio is picked from the input's real size. The result is written at the returned size unless `resizeToInput` is true, which resizes the first result to the input's pixel size (stretching if the ratios differ, the reply says by how much); if the resize fails the original is written with a note. |
 | `pentimento_mask_edit` | `path`, `maskPath`, `prompt`, `size` | Edits only the white area of a PNG mask. Google only. |
@@ -97,7 +97,7 @@ Kie and Google are the same model but not identical output. Kie edit returned a 
 
 ## Spend cap
 
-Before each call the server estimates the cost and refuses the call if it would take the session past `PENTIMENTO_MAX_USD`. The estimate is held while the call runs, so parallel calls cannot overshoot the cap together. After the call it adds the real cost (Kie reports credits; for Google it is computed from the token usage, and falls back to the estimate if none is returned). The estimate is a rough upper bound, not a price list. The budget lives in memory: restarting the server resets it. The provider's billing page is the real figure.
+Before each call the server estimates the cost and refuses the call if it would take the session past `PENTIMENTO_MAX_USD`. The estimate is held while the call runs, so parallel calls cannot overshoot the cap together. After the call it adds the real cost (Kie reports credits; for Google it is computed from the token usage, and falls back to the estimate if none is returned). A failed call also counts at its estimate, unless the provider clearly refused it before generating anything. The estimate is a rough upper bound, not a price list. The budget lives in memory: restarting the server resets it. The provider's billing page is the real figure.
 
 ## Where files can go
 

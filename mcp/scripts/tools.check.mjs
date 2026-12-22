@@ -7,6 +7,7 @@ import sharp from "sharp";
 import { nearestAspectRatio } from "../dist/lib/aspect.js";
 import { estimateCostUsd, formatUsd } from "../dist/lib/cost.js";
 import { createBudget, estimateOpCostUsd, formatBudget } from "../dist/mcp/src/budget.js";
+import { Nb3Error } from "../dist/lib/nb3.js";
 import { createPathGuard } from "../dist/mcp/src/paths.js";
 import { createTools, costForTool } from "../dist/mcp/src/tools.js";
 
@@ -499,10 +500,7 @@ try {
       outputDir: dir,
     });
     assert.equal(result.isError, true);
-    assert.equal(
-      textOf(result),
-      "The model returned an SVG file that is not valid SVG",
-    );
+    assert.match(textOf(result), /^Skipped image 1 of 1: The model returned an SVG file that is not valid SVG\ncost ≈ /);
     assert.deepEqual(await fs.readdir(dir), []);
   }
 
@@ -554,23 +552,10 @@ try {
       size: "2K",
       outputDir: dir,
     });
-    assert.equal(result.isError, true);
-    assert.equal(
-      textOf(result),
-      "The SVG contained active content (a script, an event handler or a javascript: link) and was not written",
-    );
-    assert.deepEqual(
-      await fs.readdir(dir),
-      [],
-      "no file of the call may be written",
-    );
-    const expected = estimateOpCostUsd(
-      costForTool({ tool: "pentimento_svg", size: "2K" }),
-    );
-    assert.ok(
-      Math.abs(harness.budget.spent() - expected) < 1e-12,
-      "the cost must still be recorded",
-    );
+    // The bad SVG is never written; the paid raster next to it is kept.
+    assert.equal(result.isError, undefined);
+    assert.match(textOf(result), /Skipped image 2 of 2: The SVG contained active content/);
+    assert.deepEqual(await fs.readdir(dir), ["image-svg-1.png"]);
   }
 
   {
@@ -1268,8 +1253,70 @@ try {
       outputDir: uniqueOut("throw-out"),
     });
     assert.equal(result.isError, true);
-    assert.equal(textOf(result), "provider exploded");
-    assert.equal(harness.budget.spent(), 0);
+    // An unknown failure may have been billed, so the estimate counts.
+    assert.match(textOf(result), /^provider exploded\nThe provider may have billed this call/);
+    const one = estimateOpCostUsd({ op: "transparent", size: "2K", inputImages: 0, outputImages: 1 });
+    assert.ok(Math.abs(harness.budget.spent() - one) < 1e-12);
+  }
+
+  // Failed calls that may be billed cannot run past the cap.
+  {
+    const harness = makeHarness({
+      cap: 0.2,
+      runner: async () => {
+        throw new Nb3Error("timed out", 504, true);
+      },
+    });
+    for (let index = 0; index < 20; index += 1) {
+      await call(harness, "pentimento_transparent", { prompt: "x", outputDir: uniqueOut("billed-fail") });
+    }
+    assert.equal(harness.calls.length, 2);
+    assert.ok(harness.budget.spent() <= 0.2);
+  }
+
+  // One unusable image is skipped, the rest keep the right input's name.
+  {
+    const bad = { mime: "image/webp", data: "UklGRg==" };
+    const harness = makeHarness({
+      result: { images: [RESULT, bad, RESULT], usage: null, costUsd: 0.06, warning: "1 image missing" },
+    });
+    const dir = uniqueOut("partial");
+    const result = await call(harness, "pentimento_upscale", {
+      paths: [inputPath, editPath, sevenPaths[0]],
+      outputDir: dir,
+    });
+    assert.equal(result.isError, undefined, textOf(result));
+    assert.deepEqual((await fs.readdir(dir)).sort(), ["extra-0-upscale-1.png", "photo-upscale-1.png"]);
+    assert.match(textOf(result), /Skipped image 2 of 3: /);
+    assert.match(textOf(result), /Warning: 1 image missing\ncost ≈ \$0\.060/);
+  }
+
+  // A failed write names the cost and the files that were already written.
+  {
+    const guard = createPathGuard({ allowedDirs: [root] });
+    let writes = 0;
+    const harness = makeHarness({
+      result: { images: [RESULT, RESULT], usage: null, costUsd: 0.04 },
+      guard: {
+        ...guard,
+        writeOutputFile: async (...args) => {
+          writes += 1;
+          if (writes === 2) throw new Error("disk full");
+          return guard.writeOutputFile(...args);
+        },
+      },
+    });
+    const result = await call(harness, "pentimento_transparent", { prompt: "x", outputDir: uniqueOut("disk-full") });
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /image 2 of 2: disk full\nAlready written: .*image-transparent-1\.png\ncost ≈ /);
+  }
+
+  // Split works without a prompt, as its schema says.
+  for (const prompt of [undefined, "  "]) {
+    const harness = makeHarness();
+    const result = await call(harness, "pentimento_split", { path: inputPath, prompt, outputDir: uniqueOut("split-no-prompt") });
+    assert.equal(result.isError, undefined, textOf(result));
+    assert.ok(harness.calls[0].prompt.length > 0);
   }
 
   // --- progress -------------------------------------------------------------
@@ -1428,7 +1475,7 @@ try {
     assert.ok(harness.budget.spent() <= one * 1.5);
   }
 
-  // A failing runner releases its reservation without spending.
+  // A call refused before any generation releases its reservation unspent.
   {
     const one = estimateOpCostUsd({
       op: "transparent",
@@ -1439,7 +1486,7 @@ try {
     const harness = makeHarness({
       cap: one * 1.5,
       runner: async () => {
-        throw new Error("boom");
+        throw new Nb3Error("boom", 400);
       },
     });
     const first = await call(harness, "pentimento_transparent", {

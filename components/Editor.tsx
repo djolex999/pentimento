@@ -517,6 +517,7 @@ export function Editor() {
     if (cost !== null) {
       setSessionCostUsd((total) => total + cost);
     }
+    if (response.warning) setError(response.warning);
     return response.images;
   }
 
@@ -1526,7 +1527,7 @@ export function Editor() {
               className="absolute inset-x-3 bottom-3 z-20 mx-auto flex max-w-lg items-start gap-3 rounded-xl border border-danger/40 bg-panel px-3.5 py-3 shadow-2xl"
             >
               <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
-              <p className="min-w-0 flex-1 text-ui leading-snug text-ink">
+              <p className="min-w-0 flex-1 text-ui leading-snug text-ink [overflow-wrap:anywhere]">
                 {error}
               </p>
               <button

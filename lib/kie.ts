@@ -12,6 +12,10 @@ const RECORD_INFO_URL = "https://api.kie.ai/api/v1/jobs/recordInfo";
 const CREDIT_USD = 0.005;
 const POLL_INTERVAL_MS = 3_000;
 const POLL_TIMEOUT_MS = 10 * 60_000;
+const MAX_POLL_FAILURES = 5; // in a row
+const DOWNLOAD_ATTEMPTS = 3;
+const POLL_REQUEST_TIMEOUT_MS = 30_000;
+const DOWNLOAD_REQUEST_TIMEOUT_MS = 120_000;
 
 type KieResolution = "1K" | "2K" | "4K";
 
@@ -161,15 +165,28 @@ async function uploadImage(image: Nb3Image, key: string): Promise<string> {
 }
 
 async function createTask(body: KieTaskBody, key: string): Promise<string> {
-  const response = await kieFetch(CREATE_TASK_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${key}`,
-    },
-    body: JSON.stringify(body),
-  });
-  const payload = await readJson(response, "Kie task creation");
+  let response: Response;
+  try {
+    response = await kieFetch(CREATE_TASK_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${key}`,
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    // Never retried: Kie may have started (and billed) the task already.
+    throw new Nb3Error(messageOf(e), 502, true);
+  }
+  // 4xx is a refusal; anything else unreadable may still have started a task.
+  const refused = response.status >= 400 && response.status < 500;
+  let payload: unknown;
+  try {
+    payload = await readJson(response, "Kie task creation");
+  } catch (e) {
+    throw new Nb3Error(messageOf(e), 502, !refused);
+  }
   if (!response.ok || !isRecord(payload) || payload.code !== 200) {
     throw new Nb3Error(
       `Kie task creation failed: ${apiError(payload, `HTTP ${response.status}`)}`,
@@ -178,38 +195,77 @@ async function createTask(body: KieTaskBody, key: string): Promise<string> {
   }
   const data = payload.data;
   const taskId = isRecord(data) && typeof data.taskId === "string" ? data.taskId : null;
-  if (!taskId) throw new Nb3Error("Kie task creation returned no task id", 502);
+  if (!taskId) throw new Nb3Error("Kie task creation returned no task id", 502, true);
   return taskId;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : "unknown error";
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+type StatusReply =
+  | { ok: true; data: Record<string, unknown> }
+  | { ok: false; message: string; retry: boolean };
+
+async function readStatus(taskId: string, key: string): Promise<StatusReply> {
+  let response: Response;
+  let payload: unknown;
+  try {
+    response = await kieFetch(
+      `${RECORD_INFO_URL}?taskId=${encodeURIComponent(taskId)}`,
+      {
+        headers: { Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(POLL_REQUEST_TIMEOUT_MS),
+      },
+    );
+    payload = await readJson(response, "Kie status");
+  } catch (e) {
+    return { ok: false, message: messageOf(e), retry: true };
+  }
+  if (response.ok && isRecord(payload) && payload.code === 200 && isRecord(payload.data)) {
+    return { ok: true, data: payload.data };
+  }
+  // Kie can report the real status in the body of an HTTP 200.
+  const code =
+    response.ok && isRecord(payload) && typeof payload.code === "number"
+      ? payload.code
+      : response.status;
+  const refused = code >= 400 && code < 500 && code !== 408 && code !== 429;
+  return {
+    ok: false,
+    message: `Kie status request failed: ${apiError(payload, `HTTP ${code}`)}`,
+    retry: !refused,
+  };
+}
+
+// The task is already paid for, so a failed status request is retried: only a
+// refusal or several failures in a row give up.
 async function pollTask(taskId: string, key: string): Promise<Record<string, unknown>> {
   const deadline = Date.now() + POLL_TIMEOUT_MS;
+  let failures = 0;
 
   for (;;) {
-    const response = await kieFetch(
-      `${RECORD_INFO_URL}?taskId=${encodeURIComponent(taskId)}`,
-      { headers: { Authorization: `Bearer ${key}` } },
-    );
-    const payload = await readJson(response, "Kie status");
-    if (!response.ok || !isRecord(payload) || payload.code !== 200 || !isRecord(payload.data)) {
-      throw new Nb3Error(
-        `Kie status request failed: ${apiError(payload, `HTTP ${response.status}`)}`,
-        502,
-      );
+    const reply = await readStatus(taskId, key);
+    if (reply.ok) {
+      failures = 0;
+      const { data } = reply;
+      if (data.state === "fail") {
+        const message = typeof data.failMsg === "string" && data.failMsg.trim()
+          ? data.failMsg
+          : "unknown error";
+        throw new Nb3Error(`Kie task failed: ${message}`, 502);
+      }
+      if (data.state === "success") return data;
+    } else {
+      failures += 1;
+      if (!reply.retry || failures >= MAX_POLL_FAILURES) {
+        throw new Nb3Error(reply.message, 502);
+      }
     }
-
-    const data = payload.data;
-    if (data.state === "fail") {
-      const message = typeof data.failMsg === "string" && data.failMsg.trim()
-        ? data.failMsg
-        : "unknown error";
-      throw new Nb3Error(`Kie task failed: ${message}`, 502);
-    }
-    if (data.state === "success") return data;
     if (Date.now() >= deadline) {
       throw new Nb3Error("Kie task timed out after 10 minutes", 504);
     }
@@ -245,7 +301,9 @@ async function downloadImage(url: string): Promise<Nb3Image> {
   if (!isHttpsUrl(url)) {
     throw new Nb3Error("Kie returned a non-https result URL", 502);
   }
-  const response = await kieFetch(url);
+  const response = await kieFetch(url, {
+    signal: AbortSignal.timeout(DOWNLOAD_REQUEST_TIMEOUT_MS),
+  });
   if (!response.ok) {
     throw new Nb3Error(`Kie result download failed (HTTP ${response.status})`, 502);
   }
@@ -253,6 +311,54 @@ async function downloadImage(url: string): Promise<Nb3Image> {
   const mime = contentType?.split(";")[0]?.trim() || "image/png";
   const buffer = Buffer.from(await response.arrayBuffer());
   return { mime, data: buffer.toString("base64") };
+}
+
+async function downloadWithRetry(url: string): Promise<Nb3Image> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await downloadImage(url);
+    } catch (e) {
+      if (attempt >= DOWNLOAD_ATTEMPTS || !isHttpsUrl(url)) throw e;
+      await sleep(attempt * 1_000);
+    }
+  }
+}
+
+// Fetches a task's result. Images that arrive are kept even when others fail;
+// the warning carries the failed links so they can still be saved by hand.
+async function collectResult(taskId: string, key: string): Promise<Nb3Result> {
+  const record = await pollTask(taskId, key);
+  const urls = readResultUrls(record);
+
+  const images: Nb3Image[] = [];
+  const failed: string[] = [];
+  for (const url of urls) {
+    try {
+      images.push(await downloadWithRetry(url));
+    } catch {
+      failed.push(url);
+    }
+  }
+  if (images.length === 0) {
+    throw new Nb3Error(
+      `Kie finished, but no image could be downloaded: ${failed.join(" ")}`,
+      502,
+    );
+  }
+
+  const credits = record.creditsConsumed;
+  return {
+    images,
+    usage: null,
+    ...(typeof credits === "number" && Number.isFinite(credits)
+      ? { costUsd: credits * CREDIT_USD }
+      : {}),
+    ...(failed.length > 0
+      ? {
+          warning: `${failed.length} of ${urls.length} images could not be downloaded from Kie (task ${taskId}). Try the links: ${failed.join(" ")}`,
+        }
+      : {}),
+  };
 }
 
 export async function runKie(req: Nb3Request): Promise<Nb3Result> {
@@ -272,21 +378,14 @@ export async function runKie(req: Nb3Request): Promise<Nb3Result> {
   }
 
   const taskId = await createTask(buildKieInput(req, imageUrls), key);
-  const record = await pollTask(taskId, key);
-  const urls = readResultUrls(record);
-
-  const images: Nb3Image[] = [];
-  for (const url of urls) images.push(await downloadImage(url));
-
-  const credits = record.creditsConsumed;
-  const costUsd =
-    typeof credits === "number" && Number.isFinite(credits)
-      ? credits * CREDIT_USD
-      : undefined;
-
-  return {
-    images,
-    usage: null,
-    ...(costUsd === undefined ? {} : { costUsd }),
-  };
+  try {
+    return await collectResult(taskId, key);
+  } catch (e) {
+    // From here on the task exists at Kie: name it, and count it as billable.
+    throw new Nb3Error(
+      `${messageOf(e)} (Kie task ${taskId})`,
+      e instanceof Nb3Error ? e.status : 502,
+      true,
+    );
+  }
 }

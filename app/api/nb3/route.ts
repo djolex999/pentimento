@@ -1,3 +1,4 @@
+import { rejectForeignRequest } from "@/lib/api-guard";
 import { runKie } from "@/lib/kie";
 import { Nb3Error, runNb3, type Nb3Request } from "@/lib/nb3";
 import { parseNb3Request } from "@/lib/nb3-validate";
@@ -5,6 +6,9 @@ import { parseNb3Request } from "@/lib/nb3-validate";
 const KIE_OPS: ReadonlySet<Nb3Request["op"]> = new Set(["transparent", "layers", "edit"]);
 
 export async function POST(request: Request) {
+  const rejected = rejectForeignRequest(request);
+  if (rejected) return rejected;
+
   let body: unknown;
   try {
     body = await request.json();
