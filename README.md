@@ -28,7 +28,7 @@ The layers come from a real Nano Banana 3 split of an AI-generated photo, replay
 - **Cut out.** Type the objects you want (for example "armchair, floor lamp, plant", up to 6) and get one transparent layer per object, named after it and aligned to the canvas. Google only.
 - **Maps.** Add a depth map or a surface normals map of the selected layer as a new layer, for use in other tools. Google only. They are colour pictures, not decoded values (no metres or vectors).
 - **Upscale.** Enlarge and sharpen the selected layer, or every visible layer, to 2K or 4K. The estimated cost is shown first. The upscaled layers are added with the originals hidden, not deleted. Google only.
-- **Layer panel.** Show or hide, reorder, select and delete layers, then work on any one of them.
+- **Layer panel.** Show or hide, reorder, select and delete layers, then work on any one of them. A deleted layer can be brought back with Undo or Cmd/Ctrl+Z until you reload or switch projects.
 - **Image check.** One cheap Gemini text call looks at the selected layer and lists what could go wrong in a split (a foreground object hiding part of a subject, glass, fine hair or fur). It suggests a layer plan and layer count, and rewrites your prompt in that style if you typed one. You apply either with one click.
 - **Split check.** After every split, the layers are stacked and compared with the original. If they differ a lot, the panel says "worth a look" and how many areas differ. It is a hint, not proof of damage.
 - **Cost display.** The status bar shows the tokens and estimated cost of the last run, and a total for the session.
@@ -167,29 +167,17 @@ Agents can run the same operations on image files through a local MCP server: se
 - **Edit results are resized.** The API supports only 14 aspect ratios (for example 3:2 but not 16:10), so a result can come back in a slightly different shape. Pentimento stretches it to the layer's size and says by how much when it is more than 2%. How well a graphic follows folds and creases depends on the photo and is not guaranteed; compare the two layers.
 - **Mask edits have input limits.** Google requires the base image to be at least 512x512, within its 2K budget and no wider than 8:1.
 - **Layers are regenerated, not cropped.** The model redraws each element, so fine detail can differ slightly from the original.
-- **Projects live in one browser.** They are not synced or backed up, clearing site data deletes them, and two tabs open on the same project can overwrite each other's saves. Use Export for anything you cannot lose.
+- **Projects live in one browser.** They are not synced or backed up, and clearing site data deletes them. If the same project is changed in two tabs, the second one to save continues in a copy, so neither version is lost. Use Export for anything you cannot lose.
 - **Few automated tests.** There are small assert-based checks for the diff, cost and Kie request code (`node --experimental-strip-types scripts/<name>.check.mjs`). The rest was verified by hand against the live APIs and in the browser.
 
 ## Development
 
 ```bash
-npm run lint
-npx tsc --noEmit
-npm run build
-node --experimental-strip-types --no-warnings scripts/api-guard.check.mjs
-node --experimental-strip-types --no-warnings scripts/aspect.check.mjs
-node --experimental-strip-types --no-warnings scripts/cost.check.mjs
-node --experimental-strip-types --no-warnings scripts/grid-diff.check.mjs
-node --experimental-strip-types --no-warnings scripts/image-size.check.mjs
-node --experimental-strip-types --no-warnings scripts/kie.check.mjs
-node --experimental-strip-types --no-warnings scripts/nb3.check.mjs
-node --experimental-strip-types --no-warnings scripts/nb3-validate.check.mjs
-node --experimental-strip-types --no-warnings scripts/presets.check.mjs
-node --experimental-strip-types --no-warnings scripts/project-model.check.mjs
-node --experimental-strip-types --no-warnings scripts/zip.check.mjs   # needs the unzip command
-npm install --prefix mcp
-npm run check --prefix mcp
+npm install --prefix mcp   # once
+npm run check
 ```
+
+`npm run check` runs the linter, the build, the type check, every `scripts/*.check.mjs` and the MCP server's checks, all without calling a provider. GitHub Actions runs the same command on every pull request. The zip check needs the `unzip` command.
 
 On a fresh clone `npx tsc --noEmit` fails until the first `npm run build`, because Next.js generates some route types (such as LayoutProps) during a build. The type-stripping checks need Node 22 (Node 26 rejects them with "options.mode must be 'strip'"); check with `node --version`. Tested on Node 22.
 

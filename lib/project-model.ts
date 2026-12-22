@@ -40,6 +40,26 @@ export function imageKey(projectId: string, layerId: string): string {
   return `${projectId}:${layerId}`;
 }
 
+// A tab may only overwrite the version it last loaded or saved. Anything else
+// (another tab saved, renamed, deleted or pruned the project) is a conflict.
+export function isSaveConflict(
+  storedUpdatedAt: number | null,
+  expectedUpdatedAt: number | null,
+): boolean {
+  return storedUpdatedAt !== expectedUpdatedAt;
+}
+
+// updatedAt doubles as the version, so it must grow even within one millisecond.
+export function nextUpdatedAt(now: number, previous: number | null): number {
+  return previous === null ? now : Math.max(now, previous + 1);
+}
+
+export function copyProjectName(name: string): string {
+  const suffix = " copy";
+  const base = name.slice(0, 60 - suffix.length).trimEnd();
+  return sanitizeProjectName(`${base || "Untitled"}${suffix}`) ?? "Untitled copy";
+}
+
 export function projectsToPrune(
   list: { id: string; updatedAt: number }[],
   max: number,

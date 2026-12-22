@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import {
   MAX_PROJECTS,
   changedLayerIds,
+  copyProjectName,
   defaultProjectName,
   imageKey,
+  isSaveConflict,
+  nextUpdatedAt,
   parseProjectRecord,
   projectsToPrune,
   sanitizeProjectName,
@@ -142,5 +145,17 @@ assert.equal(
   null,
 );
 assert.equal(parseProjectRecord(null), null);
+
+// Only the version this tab last saw may be overwritten.
+assert.equal(isSaveConflict(null, null), false, "a new project");
+assert.equal(isSaveConflict(5, 5), false, "the same version");
+assert.equal(isSaveConflict(6, 5), true, "another tab saved");
+assert.equal(isSaveConflict(null, 5), true, "another tab deleted it");
+assert.equal(isSaveConflict(5, null), true, "a new project may not replace one");
+assert.equal(nextUpdatedAt(100, null), 100);
+assert.equal(nextUpdatedAt(100, 90), 100);
+assert.equal(nextUpdatedAt(100, 100), 101, "two saves in one millisecond");
+assert.equal(copyProjectName("Shop"), "Shop copy");
+assert.equal(copyProjectName("x".repeat(60)).length, 60);
 
 console.log("project-model checks passed");

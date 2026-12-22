@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { LayerItem } from "@/components/LayerPanel";
 import {
   changedLayerIds,
+  copyProjectName,
   defaultProjectName,
   MAX_PROJECTS,
   sanitizeProjectName,
@@ -9,6 +10,7 @@ import {
   type ProjectSettings,
 } from "@/lib/project-model";
 import {
+  ProjectConflictError,
   deleteProject,
   duplicateProject,
   isStorageAvailable,
@@ -138,6 +140,8 @@ export function useProjects({
 
   const currentIdRef = useRef<string | null>(null);
   const currentNameRef = useRef<string | null>(null);
+  // updatedAt of the stored version this tab last loaded or saved.
+  const versionRef = useRef<number | null>(null);
   const lastSavedRef = useRef<Map<string, string>>(new Map());
   const lastStructureRef = useRef<string | null>(null);
   const lastSettingsRef = useRef<string | null>(null);
@@ -209,7 +213,8 @@ export function useProjects({
       return;
     }
 
-    const id = existingId ?? crypto.randomUUID();
+    let id = existingId ?? crypto.randomUUID();
+    let conflictNotice: string | null = null;
     const name =
       currentNameRef.current ??
       defaultProjectName(currentLayers[0]?.name ?? "");
@@ -226,14 +231,32 @@ export function useProjects({
           ? await makeThumbnail(currentLayers)
           : undefined;
 
-      const meta = await saveProject({
-        id,
-        name,
-        settings: currentSettings,
-        layers: currentLayers,
-        thumbnail,
-        dirtyLayerIds,
-      });
+      let meta: ProjectMeta;
+      try {
+        meta = await saveProject({
+          id,
+          name,
+          settings: currentSettings,
+          layers: currentLayers,
+          thumbnail,
+          dirtyLayerIds,
+          expectedUpdatedAt: versionRef.current,
+        });
+      } catch (error) {
+        if (!(error instanceof ProjectConflictError)) throw error;
+        // Another tab changed or deleted this project. Keep both versions:
+        // this tab continues in a copy that holds all of its own layers.
+        id = crypto.randomUUID();
+        meta = await saveProject({
+          id,
+          name: copyProjectName(name),
+          settings: currentSettings,
+          layers: currentLayers,
+          thumbnail: thumbnail ?? (await makeThumbnail(currentLayers)),
+          expectedUpdatedAt: null,
+        });
+        conflictNotice = `"${name}" was changed or deleted in another tab, so this tab's version was saved as "${meta.name}".`;
+      }
 
       // Refs move only on success, so a failed save leaves the editor dirty.
       lastSavedRef.current = layerDataMap(currentLayers);
@@ -241,6 +264,7 @@ export function useProjects({
       lastSettingsRef.current = settingsKey;
       currentIdRef.current = id;
       currentNameRef.current = meta.name;
+      versionRef.current = meta.updatedAt;
       setCurrentId(id);
       setCurrentName(meta.name);
       rememberLastProject(id);
@@ -258,9 +282,12 @@ export function useProjects({
 
     // Pruning and listing run after the save succeeded: their failure is an
     // action error, not a save failure.
+    if (conflictNotice) setNotice(conflictNotice);
     try {
       const pruned = await pruneProjects(id);
-      if (pruned > 0) setNotice(pruneNotice(pruned));
+      if (pruned > 0) {
+        setNotice([conflictNotice, pruneNotice(pruned)].filter(Boolean).join(" "));
+      }
       const list = await listProjects();
       setProjects(list);
     } catch (error) {
@@ -285,6 +312,7 @@ export function useProjects({
     dirtyRef.current = false;
     currentIdRef.current = null;
     currentNameRef.current = null;
+    versionRef.current = null;
     lastSavedRef.current = new Map();
     lastStructureRef.current = null;
     lastSettingsRef.current = null;
@@ -313,6 +341,7 @@ export function useProjects({
         lastSettingsRef.current = settingsSignature(nextSettings);
         currentIdRef.current = id;
         currentNameRef.current = loaded.record.name;
+        versionRef.current = loaded.record.updatedAt;
         setCurrentId(id);
         setCurrentName(loaded.record.name);
         rememberLastProject(id);
@@ -376,8 +405,13 @@ export function useProjects({
               "A project name must be between 1 and 60 characters.",
             );
           }
-          await renameProject(id, safeName);
+          const renamed = await renameProject(id, safeName);
           if (currentIdRef.current === id) {
+            // Adopt the new version only if this tab had the previous one, so a
+            // rename cannot hide changes made in another tab.
+            if (versionRef.current === renamed.previousUpdatedAt) {
+              versionRef.current = renamed.updatedAt;
+            }
             currentNameRef.current = safeName;
             setCurrentName(safeName);
           }
