@@ -539,6 +539,8 @@ export function Editor() {
         prompt.trim() || undefined,
       );
       setAnalysis(response.analysis);
+      const { costUsd } = response;
+      if (costUsd !== null) setSessionCostUsd((total) => total + costUsd);
     } catch (analyzeError) {
       setAnalysisError(errorMessage(analyzeError));
     } finally {
@@ -763,7 +765,22 @@ export function Editor() {
     return () => window.removeEventListener("keydown", listener);
   }, []);
 
+  // On the whole editor: a file dropped outside a handler makes the browser
+  // open it in place of the app. Dragged text keeps its normal behaviour.
+  function handleDragOver(event: DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    if (!busy) setDragging(true);
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) return;
+    setDragging(false);
+  }
+
   function handleDrop(event: DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     setDragging(false);
     const file = event.dataTransfer.files[0];
@@ -1305,6 +1322,9 @@ export function Editor() {
 
   return (
     <div
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       className="flex h-dvh flex-col bg-app text-ink"
     >
       <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-panel px-3">
@@ -1435,12 +1455,6 @@ export function Editor() {
           >
             {layers.length === 0 ? (
               <div
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  setDragging(true);
-                }}
-                onDragLeave={() => setDragging(false)}
-                onDrop={handleDrop}
                 className={`mx-6 flex w-full max-w-md flex-col items-center rounded-2xl border border-dashed px-8 py-14 text-center transition-colors ${
                   dragging
                     ? "border-accent bg-accent/5"
@@ -1559,6 +1573,14 @@ export function Editor() {
               </div>
             )}
           </div>
+
+          {dragging && layers.length > 0 ? (
+            <div className="pointer-events-none absolute inset-2 z-10 grid place-items-center rounded-2xl border border-dashed border-accent bg-app/70">
+              <p className="text-ui font-semibold text-ink">
+                Drop to add as a new layer
+              </p>
+            </div>
+          ) : null}
 
           {maskMode && selectedLayer ? (
             <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-panel/90 px-2.5 py-1 text-xs font-medium text-danger ring-1 ring-line-strong">

@@ -15,6 +15,20 @@ export function estimateCostUsd(usage: {
   );
 }
 
+// Text models the image check can run on, with one shared price: input $1.50/M,
+// output including thinking $7.50/M (Google's list price from 2027-01-01, half
+// of that before). Google routes gemini-3.5-flash to gemini-3.6-flash.
+// shortcut: other ANALYZER_MODEL values have no known price; add them here.
+const ANALYSIS_MODELS = ["gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.8-flash"];
+
+export function estimateAnalysisCostUsd(
+  model: string,
+  usage: { input: number; output: number; thoughts: number },
+): number | null {
+  if (!ANALYSIS_MODELS.includes(model)) return null;
+  return usage.input * 1.5e-6 + (usage.output + usage.thoughts) * 7.5e-6;
+}
+
 // shortcut: upper bound; Google bills the output tier actually decoded, e.g. a
 // 512x512 input at 4K yields 2048x2048 and bills as 2K; verify against Google's pricing.
 const UPSCALE_OUTPUT_TOKENS = { "2K": 1680, "4K": 3780 };

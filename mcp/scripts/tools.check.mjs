@@ -7,7 +7,7 @@ import sharp from "sharp";
 import { nearestAspectRatio } from "../dist/lib/aspect.js";
 import { estimateCostUsd, formatUsd } from "../dist/lib/cost.js";
 import { createBudget, estimateOpCostUsd, formatBudget } from "../dist/mcp/src/budget.js";
-import { Nb3Error } from "../dist/lib/nb3.js";
+import { Nb3Error, buildBody } from "../dist/lib/nb3.js";
 import { createPathGuard } from "../dist/mcp/src/paths.js";
 import { createTools, costForTool } from "../dist/mcp/src/tools.js";
 
@@ -320,14 +320,16 @@ try {
     const harness = makeHarness();
     const result = await call(harness, "pentimento_cutout", {
       path: inputPath,
-      objects: ["cat", "dog"],
+      objects: ["chair, the brown one", "dog"],
       size: "2K",
       outputDir: uniqueOut("cutout-out"),
     });
     assert.equal(result.isError, undefined, textOf(result));
     const request = harness.calls[0];
     assert.equal(request.op, "cutout");
-    assert.equal(request.prompt, "cat, dog");
+    // A comma belongs to the name; it must not turn one object into two.
+    assert.deepEqual(request.objects, ["chair, the brown one", "dog"]);
+    assert.match(buildBody(request).input[1].text, /Extract 2 .*\(1\) the chair, the brown one and \(2\) the dog\./);
     assert.equal(request.image.mime, "image/png");
     assert.equal(request.aspectRatio, nearestAspectRatio(1000, 750).ratio);
     assert.equal(request.aspectRatio, "4:3");

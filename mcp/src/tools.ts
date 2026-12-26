@@ -802,7 +802,7 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
         PROVIDER_COST_NOTE,
       inputSchema: z.object({
         path: z.string().min(1),
-        objects: z.array(z.string().min(1)).min(1).max(6),
+        objects: z.array(z.string().trim().min(1)).min(1).max(6),
         size: sizeSchema,
         outputDir: z.string().optional(),
       }),
@@ -811,7 +811,8 @@ export function createTools(deps: ToolDeps): ToolDefinition[] {
         const ratio = nearestAspectRatio(input.width, input.height);
         const body: Nb3Request = {
           op: "cutout",
-          prompt: args.objects.join(", "),
+          prompt: "",
+          objects: args.objects,
           image: input.image,
           aspectRatio: ratio.ratio,
           imageSize: args.size,

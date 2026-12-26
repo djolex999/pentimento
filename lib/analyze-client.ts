@@ -1,6 +1,10 @@
 import type { Analysis, AnalyzeUsage } from "@/lib/analyze";
 
-export type AnalyzeResponse = { analysis: Analysis; usage: AnalyzeUsage | null };
+export type AnalyzeResponse = {
+  analysis: Analysis;
+  usage: AnalyzeUsage | null;
+  costUsd: number | null;
+};
 
 export class AnalyzeClientError extends Error {
   constructor(message: string) {
@@ -146,5 +150,11 @@ export async function requestAnalysis(
     );
   }
 
-  return { analysis, usage: toUsage(payload.usage) };
+  const { costUsd } = payload;
+  return {
+    analysis,
+    usage: toUsage(payload.usage),
+    costUsd:
+      typeof costUsd === "number" && Number.isFinite(costUsd) ? costUsd : null,
+  };
 }

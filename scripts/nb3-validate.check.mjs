@@ -67,6 +67,8 @@ const validBodies = [
   { op: "svg", prompt: "trace this as SVG" },
   { op: "edit", prompt: "add a hat", image, references: [image], aspectRatio: "16:9" },
   { op: "cutout", prompt: "cat, dog", image },
+  { op: "cutout", prompt: "", objects: ["a, b", "c"], image },
+  { op: "layers", prompt: "x", image, layerCount: 6, imageSize: "4K", thinking: "minimal" },
   { op: "depth", image },
   { op: "normals", image },
   { op: "upscale", images: [image, image], imageSize: "4K" },
@@ -121,6 +123,20 @@ rejects(
   "cutout supports at most 6 objects",
 );
 rejects({ op: "cutout", prompt: " , \n ", image }, "cutout needs at least one object");
+
+rejects({ op: "cutout", objects: "cat", image }, "Invalid objects");
+rejects({ op: "cutout", objects: ["cat", 1], image }, "Invalid objects");
+rejects({ op: "cutout", objects: [" "], image }, "cutout needs at least one object");
+rejects({ op: "cutout", objects: Array(7).fill("a, b"), image }, "cutout supports at most 6 objects");
+
+// Parameters are checked for every op, before anything reaches a provider.
+for (const layerCount of [2, 7, 3.5, NaN, "4", null]) {
+  rejects({ op: "layers", prompt: "x", image, layerCount }, "layerCount must be a whole number from 3 to 6");
+}
+rejects({ op: "transparent", prompt: "x", imageSize: "huge" }, "Invalid image size");
+rejects({ op: "transparent", prompt: "x", imageSize: ["2K"] }, "Invalid image size");
+rejects({ op: "svg", prompt: "x", thinking: "ultra" }, "Invalid thinking level");
+rejects({ op: "transparent", prompt: "x", aspectRatio: "99:1" }, "Invalid aspect ratio");
 
 // upscale: image list and size.
 rejects({ op: "upscale", images: [] }, "Invalid images");

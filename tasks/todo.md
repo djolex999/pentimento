@@ -7,7 +7,8 @@
 ## Next
 
 - [ ] Rotate the Gemini, DeepSeek and Kie keys that were pasted into a chat (user).
-- [ ] Small audit leftovers: drop only works on an empty canvas; MCP cutout object names with commas split in two; `layerCount`, `imageSize`, `thinking` not validated in `parseNb3Request`; `.env.example` omits edit for Kie; analyzer cost not in the session total; unused 5.1 MB `public/brand/pentimento-logo.png`.
+- [ ] Delete the unused 5.1 MB `public/brand/pentimento-logo.png` (needs the user's yes).
+- [ ] `gemini-3.5-flash` (image check default) is routed by Google to `gemini-3.6-flash`; consider naming the new model directly.
 - [ ] One real Google call per op (cutout, depth, normals, upscale, edit) with a small cap; check whether upscale keeps the alpha of a cut-out layer. Gemini key must be supplied inline by the user.
 - [ ] Phase G PSD export (needs `ag-psd`, ask first), phase E leftover (instance segmentation, decoding maps into metres or vectors).
 - [ ] Browser test of a real 5-layer split project, Firefox and Safari storage; resize-failure fallback and reference removal in Edit.
@@ -17,6 +18,7 @@
 
 ## Done
 
+- [x] Small audit leftovers (branch `fix/audit-leftovers`): drop anywhere, commas in cutout names, parameter validation, `.env.example`, image check cost in the session total.
 - [x] Audit 2026-12-22, all findings that lost money or work fixed. PR #24: Kie retries and partial results, Google requests sent once, failed calls counted against the MCP cap, split without a prompt, API route guard, localhost binding. PR #25: two-tab copies, undo for layer delete, `npm run check` and CI (first GitHub run passed).
 - [x] MCP local image tools (PR #21, 2026-12-15): 7 free tools on sharp 0.35.6 plus `resizeToInput` for edit; 16 tools total. Built by dsworker (T1 to T6), two review hand-fixes (JPEG crop quality, stretch overlay pixel cap), fresh-agent security review with two hardening rounds. README updated (PRs #20 and #22); merged branches deleted.
 - [x] MCP estimate and SVG tools plus the README dev note (PR #20).

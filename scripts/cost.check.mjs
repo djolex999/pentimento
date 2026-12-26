@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  estimateAnalysisCostUsd,
   estimateCostUsd,
   estimateUpscaleCostUsd,
   formatUsd,
@@ -25,5 +26,10 @@ assert.equal(estimateUpscaleCostUsd(3, "2K"), 3 * oneAt2K);
 assert.equal(estimateUpscaleCostUsd(3, "4K"), 3 * oneAt4K);
 assert.throws(() => estimateUpscaleCostUsd(0, "2K"), RangeError);
 assert.throws(() => estimateUpscaleCostUsd(1.5, "2K"), RangeError);
+
+// Image check: text price, thinking billed as output, unknown models not guessed.
+const analysis = estimateAnalysisCostUsd("gemini-3.5-flash", { input: 2000, output: 400, thoughts: 600 });
+assert.ok(Math.abs(analysis - 0.0105) < 1e-12, `unexpected analysis cost ${analysis}`);
+assert.equal(estimateAnalysisCostUsd("my-model", { input: 1, output: 1, thoughts: 1 }), null);
 
 console.log("cost checks passed");

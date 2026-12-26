@@ -28,10 +28,11 @@ The layers come from a real Nano Banana 3 split of an AI-generated photo, replay
 - **Cut out.** Type the objects you want (for example "armchair, floor lamp, plant", up to 6) and get one transparent layer per object, named after it and aligned to the canvas. Google only.
 - **Maps.** Add a depth map or a surface normals map of the selected layer as a new layer, for use in other tools. Google only. They are colour pictures, not decoded values (no metres or vectors).
 - **Upscale.** Enlarge and sharpen the selected layer, or every visible layer, to 2K or 4K. The estimated cost is shown first. The upscaled layers are added with the originals hidden, not deleted. Google only.
+- **Add images.** Use Upload, or drop a PNG or JPEG anywhere in the editor; it becomes a new layer.
 - **Layer panel.** Show or hide, reorder, select and delete layers, then work on any one of them. A deleted layer can be brought back with Undo or Cmd/Ctrl+Z until you reload or switch projects.
 - **Image check.** One cheap Gemini text call looks at the selected layer and lists what could go wrong in a split (a foreground object hiding part of a subject, glass, fine hair or fur). It suggests a layer plan and layer count, and rewrites your prompt in that style if you typed one. You apply either with one click.
 - **Split check.** After every split, the layers are stacked and compared with the original. If they differ a lot, the panel says "worth a look" and how many areas differ. It is a hint, not proof of damage.
-- **Cost display.** The status bar shows the tokens and estimated cost of the last run, and a total for the session.
+- **Cost display.** The status bar shows the tokens and estimated cost of the last run, and a total for the session, image checks included (unless `ANALYZER_MODEL` is set to a model whose price the app does not know).
 - **Presets.** A Presets menu above the prompt box fills in a ready-made prompt (product cut-out, text separation, subject and background, foreground occluder, remove an object, logo to SVG) and sets split parts and image size. It never runs anything; each preset is tagged with the tool it is meant for. You can save your own prompts as presets; they stay in your browser's local storage (up to 50).
 - **Export.** Download all layers as a zip (one numbered PNG per layer, plus a `manifest.json` with size, names and visibility), or the visible layers flattened into one transparent PNG.
 - **Saved projects.** Your work saves itself about a second after each change, in your browser (IndexedDB), and the last project reopens when you come back. The Projects menu lets you start a new project, open, rename, duplicate or delete one. It keeps the 20 most recent projects and tells you when it removes an old one. Nothing is uploaded; if the browser runs out of storage, a warning stays in the status bar and asks before you discard unsaved work.
@@ -77,7 +78,7 @@ Transparent background, Split and Edit with prompt then go through Kie. Mask edi
 | Variable | Effect |
 |---|---|
 | `ANALYZER_MODEL` | Gemini text model for the image check. Defaults to `gemini-3.5-flash`. |
-| `NB3_PROVIDER` | Set to `kie` to send the transparent and split operations to Kie.ai instead of Google. See above. |
+| `NB3_PROVIDER` | Set to `kie` to send the transparent, split and edit operations to Kie.ai instead of Google. See above. |
 | `KIE_API_KEY` | Your Kie.ai key. Needed only when `NB3_PROVIDER=kie`. |
 
 ## How it works
