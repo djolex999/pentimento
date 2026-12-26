@@ -217,13 +217,25 @@ try {
       assert.equal(lines.length, 3);
       assert.match(
         lines[0],
-        new RegExp(`^${opaquePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: png 200x100, alpha no, \\d+\\.\\d MB$`),
+        new RegExp(`^${opaquePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: png 200x100, alpha no, (?!0\\.0 )\\d+\\.\\d KB$`),
       );
       assert.match(
         lines[1],
-        new RegExp(`^${transparentPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: png 120x90, alpha yes, \\d+\\.\\d MB$`),
+        new RegExp(`^${transparentPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: png 120x90, alpha yes, (?!0\\.0 )\\d+\\.\\d KB$`),
       );
       assert.equal(lines[2], "cost $0 (local, no model call)");
+    }
+
+    // image_info: from 1 MB up the size is in MB (noise does not compress).
+    {
+      const bigPath = path.join(root, "big-noise.png");
+      const noise = Buffer.from(Array.from({ length: 800 * 600 * 3 }, () => Math.floor(Math.random() * 256)));
+      await fs.writeFile(
+        bigPath,
+        await sharp(noise, { raw: { width: 800, height: 600, channels: 3 } }).png().toBuffer(),
+      );
+      const result = await call("pentimento_image_info", { paths: [bigPath] });
+      assert.match(linesOf(result)[0], /png 800x600, alpha no, 1\.\d MB$/);
     }
 
     // resize: reply text, output dimensions, and no overwrite on a second call.

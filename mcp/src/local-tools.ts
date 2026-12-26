@@ -92,6 +92,13 @@ function formatMb(byteLength: number): string {
   return (byteLength / (1024 * 1024)).toFixed(1);
 }
 
+// KB below 1 MB, so a small file does not read as "0.0 MB".
+function formatSize(byteLength: number): string {
+  return byteLength < 1024 * 1024
+    ? `${formatKb(byteLength)} KB`
+    : `${formatMb(byteLength)} MB`;
+}
+
 function formatPercent(fraction: number): string {
   return String(Number((fraction * 100).toFixed(1)));
 }
@@ -138,7 +145,7 @@ export function createLocalTools(deps: LocalToolDeps): ToolDefinition[] {
           const { bytes, size } = inputs[index];
           const info = await inspectImage(bytes);
           lines.push(
-            `${filePath}: ${size.type} ${info.width}x${info.height}, alpha ${info.hasAlpha ? "yes" : "no"}, ${formatMb(bytes.length)} MB`,
+            `${filePath}: ${size.type} ${info.width}x${info.height}, alpha ${info.hasAlpha ? "yes" : "no"}, ${formatSize(bytes.length)}`,
           );
         }
         lines.push(LOCAL_COST_LINE);

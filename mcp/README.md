@@ -2,7 +2,7 @@
 
 Lets an AI agent (Claude Code, Claude Desktop, any MCP client) run Pentimento's Nano Banana 3 operations on image files, without the browser. It reuses the same model code, keys and providers as the web app. Local only: one stdio process, nothing is hosted.
 
-Status: new. The tools are tested with a stubbed model and over real stdio. All paid tools except `pentimento_svg` were also run once against the live APIs on 2026-12-13. Start with a small spend cap.
+Status: new. The tools are tested with a stubbed model and over real stdio. All paid tools except `pentimento_svg` were also run once against the live APIs on 2026-12-13. The server was also used from Claude Code as a client on 2026-12-26 (three of the image tools that write files, both checks, the estimate and the refusals). Start with a small spend cap.
 
 ## Install
 
@@ -36,7 +36,7 @@ Example for Claude Desktop or any client that takes an `mcpServers` block (use a
 }
 ```
 
-For Claude Code: `claude mcp add pentimento --env GEMINI_API_KEY=... --env PENTIMENTO_ALLOWED_DIRS=/Users/you/Pictures -- node /absolute/path/to/pentimento/mcp/dist/mcp/src/server.js`
+For Claude Code (the free image tools work without any key): `claude mcp add pentimento --env GEMINI_API_KEY=... --env PENTIMENTO_ALLOWED_DIRS=/Users/you/Pictures -- node /absolute/path/to/pentimento/mcp/dist/mcp/src/server.js`
 
 ## Settings (environment variables)
 
