@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from "@google/genai";
+import { estimateAnalysisCostUsd } from "./cost";
 import type { ImageInput } from "./image-input";
 
 // Any current Gemini text model with vision works; override with ANALYZER_MODEL.
@@ -20,7 +21,11 @@ export type AnalyzeUsage = {
   total: number;
 };
 
-export type AnalyzeResult = { analysis: Analysis; usage: AnalyzeUsage | null };
+export type AnalyzeResult = {
+  analysis: Analysis;
+  usage: AnalyzeUsage | null;
+  costUsd: number | null; // null when the model's price is not known
+};
 
 export class AnalyzeError extends Error {
   constructor(
@@ -114,12 +119,13 @@ export async function analyzeImage(
   if (!apiKey) throw new AnalyzeError("GEMINI_API_KEY is not set", 500);
 
   const prompt = userPrompt?.trim() ?? "";
+  const model = process.env.ANALYZER_MODEL || DEFAULT_MODEL;
   const ai = new GoogleGenAI({ apiKey });
 
   let response;
   try {
     response = await ai.models.generateContent({
-      model: process.env.ANALYZER_MODEL || DEFAULT_MODEL,
+      model,
       contents: [
         {
           role: "user",
@@ -162,5 +168,9 @@ export async function analyzeImage(
         }
       : null;
 
-  return { analysis: toAnalysis(raw, prompt.length > 0), usage };
+  return {
+    analysis: toAnalysis(raw, prompt.length > 0),
+    usage,
+    costUsd: usage && estimateAnalysisCostUsd(model, usage),
+  };
 }

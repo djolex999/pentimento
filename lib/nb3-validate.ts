@@ -4,6 +4,7 @@ import {
   MAX_EDIT_REFERENCES,
   MAX_UPSCALE_IMAGES,
   Nb3Error,
+  cutoutPrompt,
   parseCutoutObjects,
   type Nb3Request,
 } from "./nb3";
@@ -19,6 +20,9 @@ const OPS = [
   "normals",
   "upscale",
 ] as const;
+
+const IMAGE_SIZES: readonly unknown[] = ["1K", "2K", "4K", "8K"];
+const THINKING_LEVELS: readonly unknown[] = ["minimal", "medium", "high"];
 
 export function parseNb3Request(body: unknown): Nb3Request {
   const b = body as Partial<Nb3Request> | null;
@@ -46,12 +50,24 @@ export function parseNb3Request(body: unknown): Nb3Request {
     ) {
       throw new Nb3Error("Invalid references", 400);
     }
-    if (
-      b.aspectRatio !== undefined &&
-      !SUPPORTED_ASPECT_RATIOS.includes(b.aspectRatio)
-    ) {
-      throw new Nb3Error("Invalid aspect ratio", 400);
-    }
+  }
+  if (
+    b.aspectRatio !== undefined &&
+    !SUPPORTED_ASPECT_RATIOS.includes(b.aspectRatio)
+  ) {
+    throw new Nb3Error("Invalid aspect ratio", 400);
+  }
+  if (b.imageSize !== undefined && !IMAGE_SIZES.includes(b.imageSize)) {
+    throw new Nb3Error("Invalid image size", 400);
+  }
+  if (b.thinking !== undefined && !THINKING_LEVELS.includes(b.thinking)) {
+    throw new Nb3Error("Invalid thinking level", 400);
+  }
+  if (
+    b.layerCount !== undefined &&
+    (!Number.isInteger(b.layerCount) || b.layerCount < 3 || b.layerCount > 6)
+  ) {
+    throw new Nb3Error("layerCount must be a whole number from 3 to 6", 400);
   }
   if (b.image !== undefined && !isImageInput(b.image)) {
     throw new Nb3Error("Invalid image", 400);
@@ -80,7 +96,17 @@ export function parseNb3Request(body: unknown): Nb3Request {
     }
   }
   if (b.op === "cutout") {
-    parseCutoutObjects(prompt);
+    if (b.objects === undefined) {
+      parseCutoutObjects(prompt);
+    } else {
+      if (
+        !Array.isArray(b.objects) ||
+        !b.objects.every((object) => typeof object === "string")
+      ) {
+        throw new Nb3Error("Invalid objects", 400);
+      }
+      cutoutPrompt(b.objects); // throws on none or too many
+    }
   }
 
   return b as Nb3Request;

@@ -47,6 +47,7 @@ export type Nb3Request = {
   references?: Nb3Image[]; // reference images (edit)
   images?: Nb3Image[]; // inputs to upscale (1 to MAX_UPSCALE_IMAGES)
   layerCount?: number; // 3-6 (layers)
+  objects?: string[]; // cutout: exact names, used instead of splitting the prompt
   aspectRatio?: string;
   imageSize?: "1K" | "2K" | "4K" | "8K";
   thinking?: "minimal" | "medium" | "high";
@@ -109,7 +110,7 @@ export class Nb3Error extends Error {
 
 function normalizeCutoutObjects(objects: string[]): string[] {
   const cleaned = objects
-    .map((object) => object.trim())
+    .map((object) => object.replace(/\s+/g, " ").trim())
     .filter((object) => object.length > 0);
   if (cleaned.length === 0) {
     throw new Nb3Error("cutout needs at least one object", 400);
@@ -216,7 +217,7 @@ export function buildBody(req: Nb3Request): Record<string, unknown> {
         model: MODEL,
         input: [
           imageBlock(req.image),
-          { type: "text", text: cutoutPrompt(parseCutoutObjects(req.prompt)) },
+          { type: "text", text: cutoutPrompt(req.objects ?? parseCutoutObjects(req.prompt)) },
         ],
         generation_config: { thinking_level: req.thinking ?? "high" },
         response_format: {
